@@ -1231,3 +1231,98 @@ func TestGUT067_MobileDeviceHeaderMetaChipsAndSoilChips(t *testing.T) {
 		}
 	}
 }
+
+func TestGUT068_MobileApiIsoPageAndCanvasViewportClamp(t *testing.T) {
+	router, _ := setupTestRouter(t)
+
+	cssRec := httptest.NewRecorder()
+	router.ServeHTTP(cssRec, httptest.NewRequest(http.MethodGet, "/css/app.css", nil))
+	if cssRec.Code != http.StatusOK {
+		t.Fatalf("expected 200 for /css/app.css, got %d", cssRec.Code)
+	}
+	css := cssRec.Body.String()
+	for _, tok := range []string{
+		"minmax(0, 1fr)",
+		"minmax(0, 1.15fr)",
+		"width: 100%; max-width: 100%; overflow-x: clip;",
+		"max-width: 100%; min-width: 0; overflow: hidden;",
+	} {
+		if !strings.Contains(css, tok) {
+			t.Fatalf("app.css missing viewport clamp rule %q", tok)
+		}
+	}
+
+	chartRec := httptest.NewRecorder()
+	router.ServeHTTP(chartRec, httptest.NewRequest(http.MethodGet, "/js/charts.js", nil))
+	if chartRec.Code != http.StatusOK {
+		t.Fatalf("expected 200 for /js/charts.js, got %d", chartRec.Code)
+	}
+	chartJS := chartRec.Body.String()
+	for _, tok := range []string{"viewportCap", "canvas.style.maxWidth"} {
+		if !strings.Contains(chartJS, tok) {
+			t.Fatalf("charts.js missing canvas viewport clamp token %q", tok)
+		}
+	}
+}
+
+func TestGUT069_AutoCacheBustingVersionEndpointAndAutoReload(t *testing.T) {
+	router, _ := setupTestRouter(t)
+
+	verRec := httptest.NewRecorder()
+	router.ServeHTTP(verRec, httptest.NewRequest(http.MethodGet, "/api/erp/v1/version", nil))
+	if verRec.Code != http.StatusOK {
+		t.Fatalf("expected 200 for /api/erp/v1/version, got %d", verRec.Code)
+	}
+	if !strings.Contains(verRec.Header().Get("Cache-Control"), "no-store") {
+		t.Fatalf("version endpoint missing no-store Cache-Control: %q", verRec.Header().Get("Cache-Control"))
+	}
+	var verPayload struct {
+		Version string `json:"version"`
+	}
+	if err := json.Unmarshal(verRec.Body.Bytes(), &verPayload); err != nil || len(verPayload.Version) != 12 {
+		t.Fatalf("expected 12-char version hash in /api/erp/v1/version, got %q (err=%v)", verPayload.Version, err)
+	}
+
+	for _, pagePath := range []string{"/", "/login", "/tbsgagtech/v1/modules/devices/demo"} {
+		rec := httptest.NewRecorder()
+		router.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, pagePath, nil))
+		if rec.Code != http.StatusOK {
+			t.Fatalf("expected 200 for %s, got %d", pagePath, rec.Code)
+		}
+		if !strings.Contains(rec.Header().Get("Cache-Control"), "no-store") {
+			t.Fatalf("%s missing Cache-Control no-store, got %q", pagePath, rec.Header().Get("Cache-Control"))
+		}
+		if rec.Header().Get("X-App-Version") != verPayload.Version {
+			t.Fatalf("%s X-App-Version mismatch: got %q want %q", pagePath, rec.Header().Get("X-App-Version"), verPayload.Version)
+		}
+		html := rec.Body.String()
+		metaNeedle := `<meta name="app-build-version" content="` + verPayload.Version + `"`
+		if !strings.Contains(html, metaNeedle) {
+			t.Fatalf("%s missing meta %s", pagePath, metaNeedle)
+		}
+		if !strings.Contains(html, "?v="+verPayload.Version) {
+			t.Fatalf("%s missing ?v=%s query on local assets", pagePath, verPayload.Version)
+		}
+	}
+
+	vCSS := httptest.NewRecorder()
+	router.ServeHTTP(vCSS, httptest.NewRequest(http.MethodGet, "/css/app.css?v="+verPayload.Version, nil))
+	if vCSS.Code != http.StatusOK || !strings.Contains(vCSS.Header().Get("Cache-Control"), "immutable") {
+		t.Fatalf("versioned CSS missing immutable Cache-Control: code=%d cc=%q", vCSS.Code, vCSS.Header().Get("Cache-Control"))
+	}
+
+	rawCSS := httptest.NewRecorder()
+	router.ServeHTTP(rawCSS, httptest.NewRequest(http.MethodGet, "/css/app.css", nil))
+	if rawCSS.Code != http.StatusOK || !strings.Contains(rawCSS.Header().Get("Cache-Control"), "no-cache") {
+		t.Fatalf("unversioned CSS missing no-cache Cache-Control: code=%d cc=%q", rawCSS.Code, rawCSS.Header().Get("Cache-Control"))
+	}
+
+	guardRec := httptest.NewRecorder()
+	router.ServeHTTP(guardRec, httptest.NewRequest(http.MethodGet, "/js/ui-guard.js", nil))
+	guardJS := guardRec.Body.String()
+	for _, tok := range []string{"/api/erp/v1/version", "visibilitychange", "pageshow", "location.reload"} {
+		if !strings.Contains(guardJS, tok) {
+			t.Fatalf("ui-guard.js missing auto-reload hook %q", tok)
+		}
+	}
+}

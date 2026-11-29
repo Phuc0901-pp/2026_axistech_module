@@ -2,13 +2,20 @@
 window.ERPCharts = (() => {
   function setupCanvas(canvas, customHeight = 240) {
     const dpr = window.devicePixelRatio || 1;
-    const rect = canvas.getBoundingClientRect();
-    const w = Math.max(220, rect.width || 880);
-    const h = rect.height > 80 ? Math.round(rect.height) : (customHeight || 240);
-    canvas.width = w * dpr;
-    canvas.height = h * dpr;
+    canvas.style.width = "100%";
+    canvas.style.maxWidth = "100%";
+    const parent = canvas.parentElement;
+    const parentW = parent ? Math.floor(parent.clientWidth) : 0;
+    const rectW = Math.floor(canvas.getBoundingClientRect().width || 0);
+    const viewportCap = Math.max(220, Math.floor((window.innerWidth || 360) - 44));
+    const rawW = parentW > 0 ? parentW : (rectW > 0 ? rectW : Math.min(880, viewportCap));
+    const w = Math.max(220, Math.min(rawW, viewportCap));
+    const rectH = Math.round(canvas.getBoundingClientRect().height || 0);
+    const h = rectH > 80 ? rectH : (customHeight || 240);
+    canvas.width = Math.round(w * dpr);
+    canvas.height = Math.round(h * dpr);
     const ctx = canvas.getContext("2d");
-    ctx.scale(dpr, dpr);
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     return { ctx, w, h };
   }
 
