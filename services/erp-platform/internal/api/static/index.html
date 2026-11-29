@@ -61,16 +61,16 @@
           </button>
           <label for="projectSelect" class="sr-only">Project</label>
           <select id="projectSelect" class="select-input"></select>
-          <button id="quickSearchBtn" class="btn btn-ghost">
+          <button id="quickSearchBtn" class="btn btn-ghost" aria-label="Quick Search">
             <i data-lucide="search"></i><span>Quick Search</span><span class="kbd-hint">Ctrl+K</span>
           </button>
           <span id="sseStatus" class="status-pill connecting"><i data-lucide="radio"></i><span>SSE CONNECTING</span></span>
         </div>
         <div class="topbar-right">
-          <button id="syncBtn" class="btn btn-primary">
+          <button id="syncBtn" class="btn btn-primary" aria-label="Sync Now">
             <i data-lucide="refresh-cw"></i><span>Sync Now</span>
           </button>
-          <button id="themeBtn" class="btn btn-ghost" title="Toggle Dark Control Room / Light Mode">
+          <button id="themeBtn" class="btn btn-ghost" aria-label="Toggle Theme" title="Toggle Dark Control Room / Light Mode">
             <i data-lucide="sun-moon"></i><span>Theme</span>
           </button>
         </div>
@@ -194,7 +194,7 @@
             <h3><i data-lucide="list"></i><span>Active Workspace Device Roster</span></h3>
           </div>
           <div class="table-wrap">
-            <table class="data-table">
+            <table class="data-table mobile-cards">
               <thead>
                 <tr>
                   <th>Device</th>
@@ -258,7 +258,7 @@
             <div id="forecastComponentCharts" class="component-charts-grid"></div>
           </div>
           <div class="table-wrap" style="margin-top:12px;">
-            <table class="data-table compact">
+            <table class="data-table compact mobile-cards">
               <thead>
                 <tr>
                   <th>Time (UTC+7)</th><th>Temp (°C)</th><th>Feels (°C)</th><th>RH (%)</th>
@@ -333,7 +333,7 @@
           <div class="card">
             <div class="card-header"><h3><i data-lucide="tractor"></i><span>Physical Assets Registry</span></h3></div>
             <div class="table-wrap">
-              <table class="data-table">
+              <table class="data-table mobile-cards">
                 <thead>
                   <tr><th>Asset</th><th>Type</th><th>Make / Model</th><th>Capacity / Plate</th><th>GPS Position</th></tr>
                 </thead>
@@ -353,7 +353,7 @@
         <div class="card">
           <div class="card-header"><h3><i data-lucide="siren"></i><span>ERP Incident Workflow (OPEN &rarr; ACKNOWLEDGED &rarr; RESOLVED)</span></h3></div>
           <div class="table-wrap">
-            <table class="data-table">
+            <table class="data-table mobile-cards">
               <thead>
                 <tr><th>Policy</th><th>Device</th><th>Severity</th><th>Status</th><th>Message</th><th>Actions</th></tr>
               </thead>
@@ -365,7 +365,7 @@
           <div class="card">
             <div class="card-header"><h3><i data-lucide="sliders-horizontal"></i><span>Upstream Alert Policies</span></h3></div>
             <div class="table-wrap">
-              <table class="data-table">
+              <table class="data-table mobile-cards">
                 <thead><tr><th>Policy</th><th>Device</th><th>Priority</th><th>Status</th><th>Window</th></tr></thead>
                 <tbody id="policiesBody"></tbody>
               </table>
@@ -374,7 +374,7 @@
           <div class="card">
             <div class="card-header"><h3><i data-lucide="history"></i><span>Alert Delivery History (Latest)</span></h3></div>
             <div class="table-wrap">
-              <table class="data-table compact">
+              <table class="data-table compact mobile-cards">
                 <thead><tr><th>Time (UTC+7)</th><th>Policy / Title</th><th>Device</th><th>Condition</th><th>Status</th><th>Notif</th></tr></thead>
                 <tbody id="alertHistoryBody"></tbody>
               </table>
@@ -452,7 +452,7 @@
           <div class="api-module-pair-grid">
             <div>
               <div class="table-wrap">
-                <table class="data-table compact tabular-nums">
+                <table class="data-table compact tabular-nums mobile-cards">
                   <thead id="apiModuleTableHead"></thead>
                   <tbody id="apiModuleTableBody"></tbody>
                 </table>
@@ -485,7 +485,7 @@
         <div class="card">
           <div class="card-header"><h3><i data-lucide="shield-check"></i><span>Tamper-Evident SHA-256 Hash-Chained Audit Trail</span></h3></div>
           <div class="table-wrap">
-            <table class="data-table">
+            <table class="data-table mobile-cards">
               <thead>
                 <tr><th>Timestamp (UTC+7)</th><th>Actor</th><th>Action</th><th>Resource</th><th>Correlation ID</th><th>Chain Hash</th><th>Details</th></tr>
               </thead>

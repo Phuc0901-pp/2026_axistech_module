@@ -460,7 +460,7 @@
       const topMetrics = (snap.readings || []).slice(0, 3)
         .map((r) => {
           const mm = window.ERPIcons.getMetricMeta(r.metric, r.depth_level);
-          return `<span class="badge badge-info tabular-nums" title="${mm.tooltip}">${mm.label}: ${r.value ?? "-"} ${r.unit || ""}</span>`;
+          return `<span class="badge badge-info badge-wrap tabular-nums" title="${mm.tooltip}">${mm.label}: ${r.value ?? "-"} ${r.unit || ""}</span>`;
         })
         .join("");
 
@@ -468,12 +468,12 @@
         <div class="sensor-card-head">
           <div class="sensor-title-wrap">
             <div class="icon-avatar" style="width:40px;height:40px;">${window.ERPIcons.deviceIconHtml(dev.source_code, 20)}</div>
-            <div>
+            <div style="min-width:0;">
               <strong>${dev.name}</strong>
               <div class="mono" style="color:var(--muted)">${dev.external_id} · ${dev.source_code}</div>
             </div>
           </div>
-          <div style="display:flex;align-items:center;gap:6px;">
+          <div class="sensor-status-group">
             ${powerBadge(dev, snap)}
             ${badge(snap.status)}
           </div>
@@ -618,9 +618,9 @@
 
     $("detailMetaHeader").innerHTML = `
       <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:12px;">
-        <div style="display:flex;align-items:center;gap:12px;">
+        <div style="display:flex;align-items:center;gap:12px;min-width:0;">
           <div class="icon-avatar" style="width:48px;height:48px;">${window.ERPIcons.deviceIconHtml(dev.source_code, 24)}</div>
-          <div>
+          <div style="min-width:0;">
             <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
               <strong style="font-size:1.05rem;">${dev.name}</strong>
               ${powerBadge(dev, snap)}
@@ -628,8 +628,12 @@
               <span class="badge badge-info">${dev.source_code}</span>
               <span class="badge badge-ok tabular-nums">${readings.length} channels</span>
             </div>
-            <div class="mono" style="color:var(--muted)">
-              Vendor: ${activeCtx.vendorName} · ID: ${dev.external_id} · Battery: ${meta.battery_level != null ? meta.battery_level + "%" : "-"} · Signal: ${rssiHtml} · UTC+7: ${window.ERPTime.formatDateTime(snap?.latest_timestamp_utc, "NO_DATA")}
+            <div class="detail-meta-chips mono">
+              <span class="detail-meta-chip">Vendor: ${activeCtx.vendorName}</span>
+              <span class="detail-meta-chip">ID: ${dev.external_id}</span>
+              <span class="detail-meta-chip">Pin: ${meta.battery_level != null ? meta.battery_level + "%" : "-"}</span>
+              <span class="detail-meta-chip">Sóng: ${rssiHtml}</span>
+              <span class="detail-meta-chip">UTC+7: ${window.ERPTime.formatDateTime(snap?.latest_timestamp_utc, "NO_DATA")}</span>
             </div>
           </div>
         </div>
@@ -794,10 +798,14 @@
         : "-";
       const ts = window.ERPTime.formatDateTime(s.latest_timestamp_utc, "NO_DATA");
       return `<tr class="clickable-row" data-device-id="${dev.id}">
-        <td><div style="display:flex;align-items:center;gap:9px;"><span class="icon-avatar" style="width:32px;height:32px;">${window.ERPIcons.deviceIconHtml(dev.source_code, 16)}</span><strong>${dev.name}</strong></div></td>
-        <td><code>${dev.external_id}</code></td><td>${dev.source_code}</td><td>${dev.comm_type || "-"}</td>
-        <td>${powerBadge(dev, s)}</td><td>${badge(s.status || "UNKNOWN")}</td>
-        <td class="tabular-nums">${batt} / ${sig}</td><td class="tabular-nums">${ts}</td>
+        <td data-label="Device"><div style="display:flex;align-items:center;gap:9px;min-width:0;"><span class="icon-avatar" style="width:32px;height:32px;">${window.ERPIcons.deviceIconHtml(dev.source_code, 16)}</span><strong>${dev.name}</strong></div></td>
+        <td data-label="External ID"><code>${dev.external_id}</code></td>
+        <td data-label="Source">${dev.source_code}</td>
+        <td data-label="Comm">${dev.comm_type || "-"}</td>
+        <td data-label="Power">${powerBadge(dev, s)}</td>
+        <td data-label="Telemetry">${badge(s.status || "UNKNOWN")}</td>
+        <td data-label="Battery / Signal" class="tabular-nums">${batt} / ${sig}</td>
+        <td data-label="Last Reported (UTC+7)" class="tabular-nums">${ts}</td>
       </tr>`;
     }).join("") || '<tr><td colspan="8">No devices in selected project</td></tr>';
 
@@ -835,9 +843,9 @@
         <div class="sensor-card-head">
           <div class="sensor-title-wrap">
             <div class="icon-avatar">${window.ERPIcons.deviceIconHtml(s.source_code, 22)}</div>
-            <div><strong>${dev.name}</strong><div class="mono" style="color:var(--muted)">${s.external_id} · ${s.source_code}</div></div>
+            <div style="min-width:0;"><strong>${dev.name}</strong><div class="mono" style="color:var(--muted)">${s.external_id} · ${s.source_code}</div></div>
           </div>
-          <div style="display:flex;align-items:center;gap:6px;">
+          <div class="sensor-status-group">
             ${powerBadge(dev, s)}
             ${badge(s.status)}
           </div>
@@ -900,9 +908,16 @@
 
     $("forecastStepsBody").innerHTML = steps.slice(0, 24).map((s) => `
       <tr class="tabular-nums">
-        <td>${window.ERPTime.formatDateTime(s.time_utc || s.time_local, "-")}</td><td>${f(s.temperature)}</td><td>${f(s.feels_like)}</td><td>${f(s.humidity)}</td>
-        <td>${f(s.pressure)}</td><td>${f(s.wind_speed)}</td><td>${f(s.precipitation_1h)}</td>
-        <td>${f(s.cloud_cover)}</td><td>${f(s.uv_index)}</td><td>${window.ERPIcons.weatherSymbolBadgeHtml(s.symbol)}</td>
+        <td data-label="Time (UTC+7)">${window.ERPTime.formatDateTime(s.time_utc || s.time_local, "-")}</td>
+        <td data-label="Temp (°C)">${f(s.temperature)}</td>
+        <td data-label="Feels (°C)">${f(s.feels_like)}</td>
+        <td data-label="RH (%)">${f(s.humidity)}</td>
+        <td data-label="Pressure (hPa)">${f(s.pressure)}</td>
+        <td data-label="Wind (km/h)">${f(s.wind_speed)}</td>
+        <td data-label="Rain 1h (mm)">${f(s.precipitation_1h)}</td>
+        <td data-label="Cloud (%)">${f(s.cloud_cover)}</td>
+        <td data-label="UV">${f(s.uv_index)}</td>
+        <td data-label="Symbol">${window.ERPIcons.weatherSymbolBadgeHtml(s.symbol)}</td>
       </tr>
     `).join("") || '<tr><td colspan="10">No hourly forecast steps</td></tr>';
 
@@ -1026,10 +1041,11 @@
 
     $("assetsBody").innerHTML = assets.map((a) => `
       <tr>
-        <td><div style="display:flex;align-items:center;gap:8px;"><span class="icon-avatar" style="width:32px;height:32px;">${window.ERPIcons.assetIconHtml(a.asset_type, 16)}</span><strong>${a.name}</strong></div></td>
-        <td>${a.asset_type}</td><td>${a.make || "-"} ${a.model || ""}</td>
-        <td class="tabular-nums">${a.capacity_litres ? `${a.capacity_litres} L` : (a.number_plate || "-")}</td>
-        <td class="mono">${a.position ? `${a.position.latitude.toFixed(5)}, ${a.position.longitude.toFixed(5)}` : "-"}</td>
+        <td data-label="Asset"><div style="display:flex;align-items:center;gap:8px;min-width:0;"><span class="icon-avatar" style="width:32px;height:32px;">${window.ERPIcons.assetIconHtml(a.asset_type, 16)}</span><strong>${a.name}</strong></div></td>
+        <td data-label="Type">${a.asset_type}</td>
+        <td data-label="Make / Model">${a.make || "-"} ${a.model || ""}</td>
+        <td data-label="Capacity / Plate" class="tabular-nums">${a.capacity_litres ? `${a.capacity_litres} L` : (a.number_plate || "-")}</td>
+        <td data-label="GPS Position" class="mono">${a.position ? `${a.position.latitude.toFixed(5)}, ${a.position.longitude.toFixed(5)}` : "-"}</td>
       </tr>
     `).join("") || '<tr><td colspan="5">No assets in project</td></tr>';
 
@@ -1200,12 +1216,12 @@
       $("apiModuleTableHead").innerHTML = `<tr><th>Thời gian (UTC+7)</th><th>Thiết bị</th><th>Thông số</th><th>Giá trị</th><th>Đơn vị</th><th>Nguồn</th></tr>`;
       $("apiModuleTableBody").innerHTML = pageRows.map((pt) => `
         <tr>
-          <td>${pt.t}</td>
-          <td>${dev?.name || "-"}</td>
-          <td title="${curMeta.tooltip}">${metricLabel}</td>
-          <td><strong>${Number(pt.v).toFixed(2)}</strong></td>
-          <td>${metricUnit || "-"}</td>
-          <td>${dev ? powerBadge(dev, snap) : "-"}</td>
+          <td data-label="Thời gian (UTC+7)">${pt.t}</td>
+          <td data-label="Thiết bị">${dev?.name || "-"}</td>
+          <td data-label="Thông số" title="${curMeta.tooltip}">${metricLabel}</td>
+          <td data-label="Giá trị"><strong>${Number(pt.v).toFixed(2)}</strong></td>
+          <td data-label="Đơn vị">${metricUnit || "-"}</td>
+          <td data-label="Nguồn">${dev ? powerBadge(dev, snap) : "-"}</td>
         </tr>
       `).join("") || `<tr><td colspan="6">Chưa có bản ghi cho thông số thiết bị đã chọn</td></tr>`;
 
@@ -1289,12 +1305,12 @@
         const rainStr = st.precipitation_1h != null ? `${Number(st.precipitation_1h).toFixed(1)} mm` : "-";
         const windStr = st.wind_speed != null ? `${Number(st.wind_speed).toFixed(1)} km/h` : "-";
         return `<tr>
-          <td>${pt.t}</td>
-          <td>${window.ERPIcons.weatherSymbolBadgeHtml(st.symbol)}</td>
-          <td><strong>${pt.v.toFixed(1)}</strong></td>
-          <td>${fm.unit}</td>
-          <td>${rainStr}</td>
-          <td>${windStr}</td>
+          <td data-label="Thời gian (UTC+7)">${pt.t}</td>
+          <td data-label="Thời tiết">${window.ERPIcons.weatherSymbolBadgeHtml(st.symbol)}</td>
+          <td data-label="${fm.title}"><strong>${pt.v.toFixed(1)}</strong></td>
+          <td data-label="Đơn vị">${fm.unit}</td>
+          <td data-label="Lượng mưa (1 giờ)">${rainStr}</td>
+          <td data-label="Tốc độ gió TB">${windStr}</td>
         </tr>`;
       }).join("") || `<tr><td colspan="6">Không có bản ghi dự báo cho thông số này</td></tr>`;
 
@@ -1317,9 +1333,12 @@
   function renderAlertsOnly(incidents, policies, history) {
     $("incidentsBody").innerHTML = incidents.map((inc) => `
       <tr>
-        <td>${inc.policy_name}</td><td>${inc.device_name || inc.device_id}</td>
-        <td>${badge(inc.severity)}</td><td>${badge(inc.status)}</td><td>${inc.message}</td>
-        <td>
+        <td data-label="Policy">${inc.policy_name}</td>
+        <td data-label="Device">${inc.device_name || inc.device_id}</td>
+        <td data-label="Severity">${badge(inc.severity)}</td>
+        <td data-label="Status">${badge(inc.status)}</td>
+        <td data-label="Message">${inc.message}</td>
+        <td data-label="Actions">
           ${inc.status === "OPEN" ? `<button class="btn btn-ghost btn-sm" data-act="acknowledge" data-id="${inc.id}">Acknowledge</button>` : ""}
           ${inc.status !== "RESOLVED" ? `<button class="btn btn-primary btn-sm" data-act="resolve" data-id="${inc.id}">Resolve</button>` : "Closed"}
         </td>
@@ -1327,7 +1346,13 @@
     `).join("") || '<tr><td colspan="6">No open or historical incidents</td></tr>';
 
     $("policiesBody").innerHTML = policies.map((p) => `
-      <tr><td>${p.name}</td><td>${p.device_name}</td><td>${badge(p.priority)}</td><td>${badge(p.status)}</td><td class="tabular-nums">${p.frequency_window_minutes}m</td></tr>
+      <tr>
+        <td data-label="Policy">${p.name}</td>
+        <td data-label="Device">${p.device_name}</td>
+        <td data-label="Priority">${badge(p.priority)}</td>
+        <td data-label="Status">${badge(p.status)}</td>
+        <td data-label="Window" class="tabular-nums">${p.frequency_window_minutes}m</td>
+      </tr>
     `).join("") || '<tr><td colspan="5">No alert policies</td></tr>';
 
     const safeAlertPage = renderTablePagination(
@@ -1344,8 +1369,12 @@
     const alertSlice = (history || []).slice((safeAlertPage - 1) * PAGE_SIZE, safeAlertPage * PAGE_SIZE);
     $("alertHistoryBody").innerHTML = alertSlice.map((h) => `
       <tr>
-        <td class="tabular-nums">${window.ERPTime.formatDateTime(h.triggered_at_utc, "-")}</td><td>${h.policy_name}</td><td>${h.device_name || "-"}</td>
-        <td>${h.rule_description}</td><td>${badge(h.delivery_status)}</td><td class="tabular-nums">${h.notification_count}</td>
+        <td data-label="Time (UTC+7)" class="tabular-nums">${window.ERPTime.formatDateTime(h.triggered_at_utc, "-")}</td>
+        <td data-label="Policy / Title">${h.policy_name}</td>
+        <td data-label="Device">${h.device_name || "-"}</td>
+        <td data-label="Condition">${h.rule_description}</td>
+        <td data-label="Status">${badge(h.delivery_status)}</td>
+        <td data-label="Notif" class="tabular-nums">${h.notification_count}</td>
       </tr>
     `).join("") || '<tr><td colspan="6">No alert history</td></tr>';
   }
@@ -1384,10 +1413,13 @@
     const auditSlice = (entries || []).slice((safeAuditPage - 1) * PAGE_SIZE, safeAuditPage * PAGE_SIZE);
     $("auditBody").innerHTML = auditSlice.map((e) => `
       <tr>
-        <td class="tabular-nums">${window.ERPTime.formatDateTime(e.timestamp_utc, "-")}</td><td>${e.actor}</td><td><strong>${e.action}</strong></td>
-        <td>${e.resource_type}:${e.resource_id}</td><td><code>${(e.correlation_id || "").slice(0, 12)}</code></td>
-        <td><code title="${e.entry_hash || ""}">${e.entry_hash ? e.entry_hash.slice(0, 12) + "…" : "-"}</code></td>
-        <td>${e.details}</td>
+        <td data-label="Timestamp (UTC+7)" class="tabular-nums">${window.ERPTime.formatDateTime(e.timestamp_utc, "-")}</td>
+        <td data-label="Actor">${e.actor}</td>
+        <td data-label="Action"><strong>${e.action}</strong></td>
+        <td data-label="Resource">${e.resource_type}:${e.resource_id}</td>
+        <td data-label="Correlation ID"><code>${(e.correlation_id || "").slice(0, 12)}</code></td>
+        <td data-label="Chain Hash"><code title="${e.entry_hash || ""}">${e.entry_hash ? e.entry_hash.slice(0, 12) + "…" : "-"}</code></td>
+        <td data-label="Details">${e.details}</td>
       </tr>
     `).join("") || '<tr><td colspan="7">No audit events recorded yet</td></tr>';
   }

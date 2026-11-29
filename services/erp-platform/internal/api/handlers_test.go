@@ -1128,3 +1128,106 @@ func TestGUT064_VietnamUTCPlus7DisplayConversion(t *testing.T) {
 		}
 	}
 }
+
+func TestGUT065_MobileGridAntiBlowoutAndForecastCardCSS(t *testing.T) {
+	router, _ := setupTestRouter(t)
+
+	rec := httptest.NewRecorder()
+	router.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/css/app.css", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200 for /css/app.css, got %d", rec.Code)
+	}
+	css := rec.Body.String()
+	for _, tok := range []string{
+		"min-width: 0;",
+		".data-table.mobile-cards",
+		"content: attr(data-label);",
+		"flex: 0 0 158px;",
+		".forecast-day-card .weather-sym-badge",
+		"#securityPostureGrid",
+		"#quickSearchBtn span:not(.sr-only)",
+	} {
+		if !strings.Contains(css, tok) {
+			t.Fatalf("app.css missing mobile layout token %q", tok)
+		}
+	}
+	if strings.Contains(css, "grid-template-columns: repeat(3, minmax(0, 1fr))") {
+		t.Fatal("app.css still contains conflicting 480px .forecast-symbol-strip grid override")
+	}
+}
+
+func TestGUT066_MobileStackedCardsMarkupAndDataLabels(t *testing.T) {
+	router, _ := setupTestRouter(t)
+
+	indexRec := httptest.NewRecorder()
+	router.ServeHTTP(indexRec, httptest.NewRequest(http.MethodGet, "/", nil))
+	if indexRec.Code != http.StatusOK {
+		t.Fatalf("expected 200 for /, got %d", indexRec.Code)
+	}
+	indexHTML := indexRec.Body.String()
+	if strings.Count(indexHTML, "mobile-cards") < 8 {
+		t.Fatalf("expected at least 8 mobile-cards tables in index.html, got %d", strings.Count(indexHTML, "mobile-cards"))
+	}
+	for _, ariaTok := range []string{`aria-label="Quick Search"`, `aria-label="Sync Now"`, `aria-label="Toggle Theme"`} {
+		if !strings.Contains(indexHTML, ariaTok) {
+			t.Fatalf("index.html missing compact button accessibility attribute %s", ariaTok)
+		}
+	}
+
+	modHTMLRec := httptest.NewRecorder()
+	router.ServeHTTP(modHTMLRec, httptest.NewRequest(http.MethodGet, "/tbsgagtech/v1/modules/devices/demo", nil))
+	if modHTMLRec.Code != http.StatusOK || !strings.Contains(modHTMLRec.Body.String(), "mobile-cards") {
+		t.Fatalf("module-view.html missing mobile-cards class (status=%d)", modHTMLRec.Code)
+	}
+
+	appRec := httptest.NewRecorder()
+	router.ServeHTTP(appRec, httptest.NewRequest(http.MethodGet, "/js/app.js", nil))
+	appJS := appRec.Body.String()
+	for _, lbl := range []string{
+		`data-label="Last Reported (UTC+7)"`,
+		`data-label="Rain 1h (mm)"`,
+		`data-label="GPS Position"`,
+		`data-label="Actions"`,
+		`data-label="Condition"`,
+		`data-label="Chain Hash"`,
+		`data-label="Thời gian (UTC+7)"`,
+	} {
+		if !strings.Contains(appJS, lbl) {
+			t.Fatalf("app.js missing %s", lbl)
+		}
+	}
+
+	modJSRec := httptest.NewRecorder()
+	router.ServeHTTP(modJSRec, httptest.NewRequest(http.MethodGet, "/js/module-view.js", nil))
+	modJS := modJSRec.Body.String()
+	for _, lbl := range []string{`data-label="Thời gian (UTC+7)"`, `data-label="Độ sâu"`, `data-label="Tốc độ gió TB"`} {
+		if !strings.Contains(modJS, lbl) {
+			t.Fatalf("module-view.js missing %s", lbl)
+		}
+	}
+}
+
+func TestGUT067_MobileDeviceHeaderMetaChipsAndSoilChips(t *testing.T) {
+	router, _ := setupTestRouter(t)
+
+	for _, tc := range []struct {
+		path   string
+		tokens []string
+	}{
+		{"/css/app.css", []string{".detail-meta-chips", ".sensor-status-group", ".soil-meta-chips", ".badge.badge-wrap"}},
+		{"/js/app.js", []string{"detail-meta-chips", "detail-meta-chip", "sensor-status-group", "badge-wrap"}},
+		{"/js/charts.js", []string{"soil-meta-chips", "soil-chip"}},
+	} {
+		rec := httptest.NewRecorder()
+		router.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, tc.path, nil))
+		if rec.Code != http.StatusOK {
+			t.Fatalf("expected 200 for %s, got %d", tc.path, rec.Code)
+		}
+		body := rec.Body.String()
+		for _, tok := range tc.tokens {
+			if !strings.Contains(body, tok) {
+				t.Fatalf("%s missing chip token %q", tc.path, tok)
+			}
+		}
+	}
+}

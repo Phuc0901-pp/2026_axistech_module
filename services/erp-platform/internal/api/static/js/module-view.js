@@ -188,12 +188,12 @@
       const rm = window.ERPIcons.getMetricMeta(r.metric, r.depth_level);
       return `
       <tr>
-        <td>${window.ERPTime.formatDateTime(r.timestamp_utc, "-")}</td>
-        <td title="${rm.tooltip}">${rm.label}</td>
-        <td>${r.depth_level ? `${r.depth_level * 10} cm` : "-"}</td>
-        <td><strong>${r.value != null ? Number(r.value).toFixed(2) : "-"}</strong></td>
-        <td>${r.unit || "-"}</td>
-        <td><span class="power-pill ${isOn ? "on" : "off"}"><span class="power-dot"></span>${pw.status}</span></td>
+        <td data-label="Thời gian (UTC+7)">${window.ERPTime.formatDateTime(r.timestamp_utc, "-")}</td>
+        <td data-label="Thông số" title="${rm.tooltip}">${rm.label}</td>
+        <td data-label="Độ sâu">${r.depth_level ? `${r.depth_level * 10} cm` : "-"}</td>
+        <td data-label="Giá trị"><strong>${r.value != null ? Number(r.value).toFixed(2) : "-"}</strong></td>
+        <td data-label="Đơn vị">${r.unit || "-"}</td>
+        <td data-label="Nguồn"><span class="power-pill ${isOn ? "on" : "off"}"><span class="power-dot"></span>${pw.status}</span></td>
       </tr>
     `;
     }).join("") || '<tr><td colspan="6">Không có bản ghi cho thông số này</td></tr>';
@@ -268,12 +268,12 @@
     $("standaloneTableHead").innerHTML = `<tr><th>Thời gian (UTC+7)</th><th title="Trạng thái thời tiết tổng hợp">Thời tiết</th><th title="${fm.tooltip}">${fm.title}</th><th>Đơn vị</th><th title="Lượng mưa trong 1 giờ">Lượng mưa (1 giờ)</th><th title="Tốc độ gió trung bình">Tốc độ gió TB</th></tr>`;
     $("standaloneTableBody").innerHTML = (tbl.rows || []).map((r) => `
       <tr>
-        <td>${window.ERPTime.formatShortDateTime(r.time_utc || r.time_local, "-")}</td>
-        <td>${window.ERPIcons.weatherSymbolBadgeHtml(r.symbol)}</td>
-        <td><strong>${r.value != null ? Number(r.value).toFixed(1) : "-"}</strong></td>
-        <td>${r.unit || fm.unit}</td>
-        <td>${r.precipitation_1h != null ? `${Number(r.precipitation_1h).toFixed(1)} mm` : "-"}</td>
-        <td>${r.wind_speed != null ? `${Number(r.wind_speed).toFixed(1)} km/h` : "-"}</td>
+        <td data-label="Thời gian (UTC+7)">${window.ERPTime.formatShortDateTime(r.time_utc || r.time_local, "-")}</td>
+        <td data-label="Thời tiết">${window.ERPIcons.weatherSymbolBadgeHtml(r.symbol)}</td>
+        <td data-label="${fm.title}"><strong>${r.value != null ? Number(r.value).toFixed(1) : "-"}</strong></td>
+        <td data-label="Đơn vị">${r.unit || fm.unit}</td>
+        <td data-label="Lượng mưa (1 giờ)">${r.precipitation_1h != null ? `${Number(r.precipitation_1h).toFixed(1)} mm` : "-"}</td>
+        <td data-label="Tốc độ gió TB">${r.wind_speed != null ? `${Number(r.wind_speed).toFixed(1)} km/h` : "-"}</td>
       </tr>
     `).join("") || '<tr><td colspan="6">Không có dữ liệu dự báo</td></tr>';
 

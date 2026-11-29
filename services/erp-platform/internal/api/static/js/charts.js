@@ -187,16 +187,17 @@ window.ERPCharts = (() => {
       const k = m.potassium ? Number(m.potassium.value).toFixed(0) : null;
       const pct = Math.min(100, Math.max(0, moist));
       const extras = [
-        vic !== null ? `VIC ${vic}` : null,
-        ph !== null ? `pH ${ph}` : null,
-        ec !== null ? `EC ${ec} µS/cm` : null,
-        sal !== null ? `Sal ${sal} ppm` : null,
-        n !== null ? `N-P-K ${n}/${p ?? "-"}/${k ?? "-"} mg/kg` : null,
-      ].filter(Boolean).join(" · ");
+        `<span class="soil-chip"><strong>${moist.toFixed(1)}%</strong> · ${temp}°C</span>`,
+        vic !== null ? `<span class="soil-chip">VIC ${vic}</span>` : null,
+        ph !== null ? `<span class="soil-chip">pH ${ph}</span>` : null,
+        ec !== null ? `<span class="soil-chip">EC ${ec} µS/cm</span>` : null,
+        sal !== null ? `<span class="soil-chip">Sal ${sal} ppm</span>` : null,
+        n !== null ? `<span class="soil-chip">N-P-K ${n}/${p ?? "-"}/${k ?? "-"} mg/kg</span>` : null,
+      ].filter(Boolean).join("");
       return `<div class="soil-depth-row">
-        <div style="display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap;">
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;">
           <span><strong>Depth ${Number(d) * 10} cm</strong></span>
-          <span class="tabular-nums"><strong>${moist.toFixed(1)}%</strong> · ${temp}°C${extras ? " · " + extras : ""}</span>
+          <div class="soil-meta-chips tabular-nums">${extras}</div>
         </div>
         <div class="soil-bar-track"><div class="soil-bar-fill" style="width:${pct}%"></div></div>
       </div>`;
