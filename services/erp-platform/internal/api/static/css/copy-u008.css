@@ -1,0 +1,394 @@
+/* Lucian UX/UI Prompt #008 · MIT License (c) 2026 Seokwoooo · https://lucianlabs.dev/uxui-prompt/#008 */
+
+/* Theme token mapping to axisstream_erp_platform tokens.css (Dark default + Light override) */
+:root {
+  --ux-page: var(--bg, #060b16);
+  --ux-surface: var(--surface, #0b1220);
+  --ux-surface-2: var(--surface-2, #121c2e);
+  --ux-surface-3: var(--surface-3, #1b2942);
+  --ux-line: var(--border, #23334e);
+  --ux-line-2: var(--border, #23334e);
+  --ux-ink: var(--text, #f8fafc);
+  --ux-ink-2: var(--text-soft, #cbd5e1);
+  --ux-ink-3: var(--muted, #8da2be);
+  --ux-accent: var(--accent, #38bdf8);
+  --ux-accent-ink: var(--bg, #060b16);
+  --ux-mint: var(--ok, #10b981);
+  --ux-shadow-strong: rgba(0, 0, 0, 0.58);
+  --ux-ease: cubic-bezier(0.22, 1, 0.36, 1);
+  --ux-spring: cubic-bezier(0.34, 1.56, 0.64, 1);
+}
+
+[data-theme="light"] {
+  --ux-page: var(--bg, #f4f7fb);
+  --ux-surface: var(--surface, #ffffff);
+  --ux-surface-2: var(--surface-2, #edf2f8);
+  --ux-surface-3: var(--surface-3, #e2e8f0);
+  --ux-line: var(--border, #cbd5e1);
+  --ux-line-2: var(--border, #cbd5e1);
+  --ux-ink: var(--text, #0f172a);
+  --ux-ink-2: var(--text-soft, #334155);
+  --ux-ink-3: var(--muted, #52637a);
+  --ux-accent: var(--accent, #0284c7);
+  --ux-accent-ink: #ffffff;
+  --ux-mint: var(--ok, #059669);
+  --ux-shadow-strong: rgba(15, 23, 42, 0.16);
+}
+
+/* Lucian .ux base utilities */
+.ux,
+.ux *,
+.ux *::before,
+.ux *::after {
+  box-sizing: border-box;
+}
+
+.ux :focus-visible {
+  outline: 2px solid var(--ux-accent);
+  outline-offset: 2px;
+}
+
+/* #008 Copy button that turns into a check */
+.u008 {
+  position: relative;
+  width: 340px;
+  max-width: 100%;
+  min-width: 0;
+  height: 170px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+}
+
+.u008-tabs {
+  display: flex;
+  gap: 4px;
+  align-self: flex-start;
+  margin-left: 12px;
+  max-width: 100%;
+  min-width: 0;
+}
+
+.u008-tab {
+  height: 30px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: 9px;
+  background: none;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--ux-ink-3);
+  cursor: pointer;
+  transition: background-color 0.3s var(--ux-ease), color 0.3s var(--ux-ease);
+}
+
+.u008-tab[aria-selected="true"] {
+  background: var(--ux-surface);
+  color: var(--ux-ink);
+  box-shadow: 0 0 0 1px var(--ux-line);
+}
+
+.u008-box {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 316px;
+  max-width: 100%;
+  min-width: 0;
+  height: 62px;
+  padding: 0 8px 0 18px;
+  border-radius: 18px;
+  background: var(--ux-surface);
+  box-shadow: 0 0 0 1px var(--ux-line-2), 0 18px 32px -24px var(--ux-shadow-strong);
+  overflow: visible;
+  transition: box-shadow 0.45s var(--ux-ease);
+}
+
+.u008-code {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 14.5px;
+  white-space: nowrap;
+  color: var(--ux-ink);
+}
+
+.u008-code em {
+  font-style: normal;
+  color: var(--ux-mint);
+  margin-right: 8px;
+  user-select: none;
+}
+
+.u008-code b {
+  font-weight: 500;
+  color: var(--ux-accent);
+}
+
+.u008-cmd {
+  display: inline-block;
+}
+
+.u008-code::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(100deg, transparent 20%, color-mix(in srgb, var(--ux-mint) 30%, transparent) 50%, transparent 80%);
+  transform: translateX(-110%);
+  pointer-events: none;
+}
+
+.u008.is-copied .u008-code::after,
+.u008-box.is-copied .u008-code::after {
+  animation: u008-sweep 0.7s var(--ux-ease);
+}
+
+@keyframes u008-sweep {
+  to {
+    transform: translateX(110%);
+  }
+}
+
+.u008-btn {
+  position: relative;
+  flex: none;
+  width: 46px;
+  height: 46px;
+  border: 0;
+  padding: 0;
+  border-radius: 13px;
+  background: var(--ux-surface-2);
+  color: var(--ux-ink-2);
+  display: inline-grid;
+  place-items: center;
+  vertical-align: middle;
+  cursor: pointer;
+  overflow: visible;
+  transition: background-color 0.35s var(--ux-ease), color 0.35s var(--ux-ease), transform 0.45s var(--ux-spring), box-shadow 0.45s var(--ux-ease);
+}
+
+.u008-btn:hover {
+  background: var(--ux-surface-3);
+  color: var(--ux-ink);
+}
+
+.u008-btn:active {
+  transform: scale(0.88);
+}
+
+.u008-btn:focus-visible {
+  outline: 2px solid var(--ux-accent);
+  outline-offset: 3px;
+}
+
+/* Gleaming sweep on standalone .u008-btn when copied */
+.u008-btn::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  background: linear-gradient(105deg, transparent 20%, rgba(255, 255, 255, 0.35) 50%, transparent 80%);
+  transform: translateX(-110%);
+  opacity: 0;
+  pointer-events: none;
+}
+
+.u008-btn.is-copied::after {
+  opacity: 1;
+  animation: u008-btn-gleam 0.65s var(--ux-ease);
+}
+
+@keyframes u008-btn-gleam {
+  0% {
+    transform: translateX(-110%);
+    opacity: 0.9;
+  }
+  100% {
+    transform: translateX(110%);
+    opacity: 0;
+  }
+}
+
+.u008-btn svg {
+  position: absolute;
+  width: 21px;
+  height: 21px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.9;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  pointer-events: none;
+  transition: opacity 0.25s var(--ux-ease), transform 0.5s var(--ux-spring);
+}
+
+/* Compact modifiers for dense ERP tables & voucher badges */
+.u008-btn.u008-btn--sm {
+  width: 32px;
+  height: 32px;
+  border-radius: 9px;
+}
+
+.u008-btn.u008-btn--sm svg {
+  width: 16px;
+  height: 16px;
+}
+
+.u008-btn.u008-btn--xs {
+  width: 28px;
+  height: 28px;
+  border-radius: 8px;
+}
+
+.u008-btn.u008-btn--xs svg {
+  width: 14px;
+  height: 14px;
+}
+
+.u008-ok {
+  opacity: 0;
+  transform: scale(0.4) rotate(-30deg);
+}
+
+.u008-ok path {
+  stroke-width: 2.6;
+  stroke-dasharray: 22;
+  stroke-dashoffset: 22;
+  transition: stroke-dashoffset 0.4s var(--ux-ease) 0.1s;
+}
+
+.u008.is-copied .u008-btn,
+.u008-box.is-copied .u008-btn,
+.u008-btn.is-copied {
+  background: var(--ux-mint);
+  color: var(--ux-accent-ink);
+  box-shadow: 0 0 0 4px color-mix(in srgb, var(--ux-mint) 18%, transparent);
+}
+
+.u008.is-copied .u008-cp,
+.u008-box.is-copied .u008-cp,
+.u008-btn.is-copied .u008-cp {
+  opacity: 0;
+  transform: scale(0.4) rotate(30deg);
+}
+
+.u008.is-copied .u008-ok,
+.u008-box.is-copied .u008-ok,
+.u008-btn.is-copied .u008-ok {
+  opacity: 1;
+  transform: none;
+}
+
+.u008.is-copied .u008-ok path,
+.u008-box.is-copied .u008-ok path,
+.u008-btn.is-copied .u008-ok path {
+  stroke-dashoffset: 0;
+}
+
+.u008.is-copied .u008-box,
+.u008-box.is-copied {
+  box-shadow: 0 0 0 1.5px var(--ux-mint), 0 0 0 6px color-mix(in srgb, var(--ux-mint) 16%, transparent), 0 18px 32px -24px var(--ux-shadow-strong);
+}
+
+.u008-tip {
+  position: absolute;
+  right: -6px;
+  top: -44px;
+  z-index: 20;
+  padding: 7px 12px;
+  border-radius: 10px;
+  background: var(--ux-ink);
+  color: var(--ux-page);
+  font-size: 13px;
+  font-weight: 650;
+  line-height: 1.15;
+  white-space: nowrap;
+  pointer-events: none;
+  opacity: 0;
+  transform: translateY(8px) scale(0.8);
+  transform-origin: 80% 100%;
+  transition: opacity 0.25s var(--ux-ease), transform 0.5s var(--ux-spring);
+}
+
+.u008-tip::after {
+  content: "";
+  position: absolute;
+  right: 24px;
+  bottom: -5px;
+  width: 10px;
+  height: 10px;
+  background: inherit;
+  border-radius: 2px;
+  transform: rotate(45deg);
+}
+
+/* Tooltip positioning when attached directly inside standalone .u008-btn */
+.u008-btn > .u008-tip {
+  top: auto;
+  right: 0;
+  bottom: calc(100% + 10px);
+  padding: 5px 10px;
+  font-size: 12px;
+  border-radius: 8px;
+}
+
+.u008-btn > .u008-tip::after {
+  right: 17px;
+  bottom: -4px;
+  width: 8px;
+  height: 8px;
+}
+
+.u008-btn.u008-btn--sm > .u008-tip::after,
+.u008-btn.u008-btn--xs > .u008-tip::after {
+  right: 10px;
+}
+
+.u008.is-copied .u008-tip,
+.u008-box.is-copied .u008-tip,
+.u008-btn.is-copied > .u008-tip {
+  opacity: 1;
+  transform: none;
+}
+
+/* 375px narrow screen adaptation */
+@media (max-width: 400px) {
+  .u008 {
+    width: 100%;
+  }
+
+  .u008-tabs {
+    margin-left: 0;
+  }
+
+  .u008-box {
+    width: 100%;
+    padding: 0 8px 0 14px;
+  }
+}
+
+/* Reduced motion support */
+@media (prefers-reduced-motion: reduce) {
+  .u008.is-copied .u008-code::after,
+  .u008-box.is-copied .u008-code::after,
+  .u008-btn.is-copied::after {
+    animation: none;
+  }
+
+  .u008-tab,
+  .u008-box,
+  .u008-btn,
+  .u008-btn svg,
+  .u008-ok path,
+  .u008-tip {
+    transition: none;
+    transition-delay: 0ms;
+  }
+}

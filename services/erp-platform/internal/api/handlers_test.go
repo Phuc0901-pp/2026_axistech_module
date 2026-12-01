@@ -1821,3 +1821,58 @@ func TestGUT074_AccessMonitorPaginationUIContracts(t *testing.T) {
 		}
 	}
 }
+
+type hoursSpyBridge struct {
+	apiTestBridge
+	requestedHours []int
+}
+
+func (b *hoursSpyBridge) FetchTelemetryHistory(ctx context.Context, pid, did string, hours int, cid string) ([]domain.TelemetryReading, error) {
+	b.requestedHours = append(b.requestedHours, hours)
+	return b.apiTestBridge.FetchTelemetryHistory(ctx, pid, did, hours, cid)
+}
+
+func TestDeviceModuleHoursQueryForwardingAndClamp(t *testing.T) {
+	store, _ := repository.NewStore("")
+	hub := realtime.NewHub(8)
+	log := logger.NewJSONLogger(io.Discard, "INFO")
+	spy := &hoursSpyBridge{}
+	svc := service.NewERPService(store, spy, hub, log)
+	if err := svc.SyncOnce(context.Background(), "cid-hours"); err != nil {
+		t.Fatalf("SyncOnce failed: %v", err)
+	}
+	h := NewHandler(svc, store, hub, log)
+	router := NewRouter(h, log)
+
+	tok, err := h.tokens.EncodeDeviceToken("p1", "d1")
+	if err != nil {
+		t.Fatalf("EncodeDeviceToken failed: %v", err)
+	}
+	baseURL := "/api/tbsgagtech/v1/modules/devices/" + tok
+
+	cases := []struct {
+		query string
+		want  int
+	}{
+		{"", 24},
+		{"?hours=168", 168},
+		{"?hours=720", 720},
+		{"?hours=9999", 720},
+		{"?hours=-5", 24},
+	}
+	for _, tc := range cases {
+		rec := httptest.NewRecorder()
+		router.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, baseURL+tc.query, nil))
+		if rec.Code != http.StatusOK {
+			t.Fatalf("GET %s failed: %d %s", baseURL+tc.query, rec.Code, rec.Body.String())
+		}
+	}
+	if len(spy.requestedHours) != len(cases) {
+		t.Fatalf("expected %d bridge calls, got %d", len(cases), len(spy.requestedHours))
+	}
+	for i, tc := range cases {
+		if spy.requestedHours[i] != tc.want {
+			t.Fatalf("case %q: expected hours=%d forwarded to service/bridge, got %d", tc.query, tc.want, spy.requestedHours[i])
+		}
+	}
+}

@@ -141,19 +141,27 @@ func (h *Handler) GetTelemetry(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-func (h *Handler) GetTelemetryHistory(w http.ResponseWriter, r *http.Request) {
-	cid := GetCorrelationID(r.Context())
-	pid := h.resolveProjectID(r)
-	did := strings.TrimSpace(r.URL.Query().Get("device_id"))
-	hours := 24
+func parseHoursParam(r *http.Request, defaultHours, maxHours int) int {
+	hours := defaultHours
+	if r == nil {
+		return hours
+	}
 	if raw := strings.TrimSpace(r.URL.Query().Get("hours")); raw != "" {
 		if parsed, err := strconv.Atoi(raw); err == nil && parsed > 0 {
-			if parsed > 720 {
-				parsed = 720
+			if maxHours > 0 && parsed > maxHours {
+				parsed = maxHours
 			}
 			hours = parsed
 		}
 	}
+	return hours
+}
+
+func (h *Handler) GetTelemetryHistory(w http.ResponseWriter, r *http.Request) {
+	cid := GetCorrelationID(r.Context())
+	pid := h.resolveProjectID(r)
+	did := strings.TrimSpace(r.URL.Query().Get("device_id"))
+	hours := parseHoursParam(r, 24, 720)
 	rows := h.svc.GetTelemetryHistory(r.Context(), pid, did, hours, cid)
 	writeJSON(w, http.StatusOK, map[string]any{
 		"project_id": pid,
@@ -536,7 +544,8 @@ func (h *Handler) GetDeviceModule(w http.ResponseWriter, r *http.Request) {
 	}
 
 	requestedMetric := strings.TrimSpace(r.URL.Query().Get("metric"))
-	history := h.svc.GetTelemetryHistory(r.Context(), projectID, deviceID, 24, cid)
+	hours := parseHoursParam(r, 24, 720)
+	history := h.svc.GetTelemetryHistory(r.Context(), projectID, deviceID, hours, cid)
 	if len(history) == 0 && snap != nil {
 		history = snap.Readings
 	}

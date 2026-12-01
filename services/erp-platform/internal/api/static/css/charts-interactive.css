@@ -1,0 +1,257 @@
+/* Interactive Telemetry Chart Controls, Window Scrubber & Zoom/Pan UX */
+
+.chart-wrap {
+  position: relative;
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+  overflow: hidden;
+}
+
+.chart-wrap .erp-canvas {
+  touch-action: pan-y;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.chart-wrap .erp-canvas.is-zoomed {
+  cursor: grab;
+}
+
+.chart-wrap .erp-canvas.is-panning {
+  cursor: grabbing;
+}
+
+/* Top Interactive Control Bar */
+.erp-chart-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 6px 8px;
+  margin-bottom: 6px;
+  border-radius: var(--radius-sm, 8px);
+  border: 1px solid var(--border);
+  background: var(--surface);
+  min-width: 0;
+  max-width: 100%;
+}
+
+.erp-chart-group {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.erp-chart-btn {
+  appearance: none;
+  -webkit-appearance: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  min-height: 26px;
+  padding: 3px 8px;
+  border-radius: 6px;
+  border: 1px solid var(--border);
+  background: var(--surface-2);
+  color: var(--text-soft);
+  font-family: inherit;
+  font-size: 0.72rem;
+  font-weight: 600;
+  line-height: 1.2;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color 0.14s ease, border-color 0.14s ease, color 0.14s ease;
+}
+
+.erp-chart-btn:hover:not(:disabled) {
+  border-color: var(--accent);
+  background: var(--accent-dim);
+  color: var(--text);
+}
+
+.erp-chart-btn:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+.erp-chart-btn.is-active {
+  border-color: var(--accent);
+  background: var(--accent-dim);
+  color: var(--accent);
+}
+
+.erp-chart-btn.is-marker-toggle.is-active {
+  border-color: var(--warn);
+  background: var(--warn-dim);
+  color: var(--warn);
+}
+
+.erp-chart-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+/* Dynamic Min / Avg / Max Pills */
+.erp-chart-stats {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px;
+  min-width: 0;
+  max-width: 100%;
+  font-size: 0.71rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.erp-chart-stat {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 7px;
+  border-radius: 6px;
+  border: 1px solid var(--border);
+  background: var(--surface-2);
+  color: var(--muted);
+  white-space: nowrap;
+  line-height: 1.3;
+}
+
+.erp-chart-stat strong {
+  color: var(--text);
+  font-weight: 700;
+}
+
+.erp-chart-stat-min strong {
+  color: var(--accent);
+}
+
+.erp-chart-stat-avg strong {
+  color: var(--warn);
+}
+
+.erp-chart-stat-max strong {
+  color: var(--ok);
+}
+
+/* Bottom Time-Window Scrubber Bar */
+.erp-chart-window {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 5px 8px;
+  margin-top: 6px;
+  border-radius: var(--radius-sm, 8px);
+  border: 1px solid var(--border);
+  background: var(--surface);
+  min-width: 0;
+  max-width: 100%;
+  font-size: 0.71rem;
+  color: var(--muted);
+}
+
+.erp-chart-scrubber {
+  flex: 1 1 120px;
+  min-width: 80px;
+  max-width: 100%;
+  height: 18px;
+  margin: 0;
+  accent-color: var(--accent);
+  cursor: pointer;
+}
+
+.erp-chart-scrubber:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.erp-chart-window-meta {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-left: auto;
+  min-width: 0;
+  max-width: 100%;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-soft);
+}
+
+.erp-chart-window-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 6px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--surface-2);
+  color: var(--accent);
+  font-weight: 600;
+  font-size: 0.68rem;
+}
+
+/* Light Theme Refinements */
+[data-theme="light"] .erp-chart-controls,
+[data-theme="light"] .erp-chart-window {
+  background: var(--surface);
+  border-color: var(--border);
+}
+
+[data-theme="light"] .erp-chart-btn {
+  background: var(--surface-2);
+  color: var(--text-soft);
+}
+
+[data-theme="light"] .erp-chart-btn.is-active {
+  background: var(--accent-dim);
+  color: var(--accent);
+  border-color: var(--accent);
+}
+
+[data-theme="light"] .erp-chart-stat {
+  background: var(--surface-2);
+}
+
+/* Reduced Motion */
+@media (prefers-reduced-motion: reduce) {
+  .erp-chart-btn {
+    transition: none;
+  }
+}
+
+/* Mobile 375px Responsive Layout */
+@media (max-width: 520px) {
+  .erp-chart-controls {
+    padding: 5px 6px;
+    gap: 5px;
+  }
+
+  .erp-chart-btn {
+    min-height: 28px;
+    padding: 3px 7px;
+    font-size: 0.69rem;
+  }
+
+  .erp-chart-stats {
+    width: 100%;
+    justify-content: flex-start;
+  }
+
+  .erp-chart-window {
+    padding: 5px 6px;
+    gap: 6px;
+  }
+
+  .erp-chart-window-meta {
+    margin-left: 0;
+    width: 100%;
+    justify-content: space-between;
+  }
+}

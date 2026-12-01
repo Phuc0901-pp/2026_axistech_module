@@ -140,3 +140,19 @@
 | REQ-UI-14: Module Axistech Branding, #062 Login & Mobile Focus | ERP-UX-T3 | G-UT-062 | Verify `/img/logo.png`, `#062` login view, `overflow-x: clip` sticky sidebar & mobile Focus Chart Switcher |
 | REQ-API-11: Access Monitor 10/Page API Pagination | ERP-P2-PAG-1 | Phase2-PAG-UT | Verify `AccessTracker` & `/api/erp/v1/access/{summary,devices,logs}` default 10/page, >60 logs, boundaries, clamping, non-null empty slices & KPI invariance |
 | REQ-UI-15: Access Monitor 10/Page UI Pagination | ERP-P2-PAG-2 | G-UT-074 | Verify `#accessDevicesPagination`, `#accessLogsPagination`, `ACCESS_PAGE_SIZE = 10`, `${pageSize} records/page`, `escapeHtml()`, `data-label=` & zero `onclick=` |
+| REQ-DB-05: Phase 2 Token/Access/Report Migration | AXS-DB-T3 | UT-075 | Verify `006_phase2_token_access_and_reports.sql` token lifecycle, hybrid MAC/IP access log & report schedule contracts |
+| REQ-UI-16: UI Guard Context-Menu & DevTools Lock | ERP-SEC-T8 | G-UT-063 | Verify `ui-guard.js` right-click & DevTools shortcut lock without breaking form inputs |
+| REQ-TIME-01: Vietnam UTC+7 Display Formatter | ERP-TIME-T1 | G-UT-064 | Verify `window.ERPTime` UTC-to-UTC+7 formatting and Epoch-1970 guard across UI |
+| REQ-UI-17: Mobile Grid Anti-Blowout & Forecast CSS | ERP-MOB-T1 | G-UT-065 | Verify `min-width: 0`, `minmax(0, 1fr)` anti-blowout grid & responsive forecast cards |
+| REQ-UI-18: Mobile Stacked Table Cards Markup | ERP-MOB-T2 | G-UT-066 | Verify `.mobile-cards` & `data-label` responsive table rendering `<= 768px` |
+| REQ-UI-19: Mobile Device Header Meta & Soil Chips | ERP-MOB-T3 | G-UT-067 | Verify mobile wrapping & legible depth telemetry chips without overflow |
+| REQ-UI-20: Mobile API ISO Page & Canvas Clamp | ERP-MOB-T4 | G-UT-068 | Verify `module-view.html` & HiDPI canvas width cap at mobile viewport |
+| REQ-OPS-01: Content-Hash Cache Busting & Auto-Reload | ERP-CACHE-T1 | G-UT-069 | Verify `staticBuildVersion` `?v=<sha256>`, `X-App-Version`, `/api/erp/v1/version` & UI auto-reload |
+| REQ-P2-01: Token Manual Reset & TTL Auto-Rotation | ERP-P2-TOK-1 | G-UT-070 | Verify manual token rotation & automated TTL rotation lifecycle |
+| REQ-P2-02: Hybrid MAC/IP Device Access Tracking | ERP-P2-ACC-1 | G-UT-071 | Verify MAC/IP/fingerprint tracking, counts, last-access delta & ARP enrichment |
+| REQ-P2-03: Daily 07:00 UTC+7 Email Report & Dry-Run | ERP-P2-MAIL-1 | G-UT-072 | Verify `DRY_RUN_PREVIEW` vs `SMTP_ACTIVE` schedule & HTML digest preview |
+| REQ-P2-04: Phase 2 UI Controls, Mobile Cards & Auth | ERP-P2-UI-1 | G-UT-073 | Verify Phase 2 governance UI panels, `<iframe sandbox="">`, `escapeHtml()` & auth wiring |
+| REQ-API-12: Device Module `?hours=1..720` Forwarding | ERP-API-T4 | TestDeviceModuleHoursQueryForwardingAndClamp | Verify `parseHoursParam(r, 24, 720)` forwards `?hours=` cleanly & clamps out-of-range values |
+| REQ-UI-21: Interactive Chart Zoom, Time Range & Min/Avg/Max | ERP-UX-T4 | G-UT-075 | Verify `charts.js` + `charts-interactive.css` zoom/pan/wheel/`1H-7D`/dynamic Min-Avg-Max dashed line & `module-view.js` sync |
+| REQ-UI-22: Lucian Modules #098/#070/#008 Strict CSP & MIT | ERP-UX-T5 | G-UT-076 | Verify Strict CSP (`script-src 'self'`), MIT headers, Light/Dark `--ux-*` tokens, `prefers-reduced-motion`, 0 inline `<script>`/`onclick=` |
+| REQ-OPS-02: Cache Busting & Backwards Compat Regression | ERP-REG-T1 | G-UT-077 | Verify `?v=<sha256>` on all new CSS/JS assets, immutable cache header, `PAGE_SIZE = 20`, `ACCESS_PAGE_SIZE = 10` & `orientationchange` |
