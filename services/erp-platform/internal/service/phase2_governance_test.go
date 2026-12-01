@@ -2,7 +2,9 @@ package service
 
 import (
 	"context"
+	"fmt"
 	"io"
+	"math"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -102,5 +104,413 @@ func TestPhase2_DailyReportDryRunAndVietnameseHTML(t *testing.T) {
 	}
 	if len(svc.ListReports()) != 1 {
 		t.Fatalf("expected 1 stored report, got %d", len(svc.ListReports()))
+	}
+}
+
+type seededAccessExpected struct {
+	tracker         *AccessTracker
+	totalHits       int64
+	pageHits        int64
+	apiHits         int64
+	deniedHits      int64
+	uniqueDevices   int
+	macKnownDevices int
+	deviceKeysDesc  []string
+	logIDsDesc      []string
+}
+
+func seedAccessTrackerForPagination(t *testing.T, deviceCount, logCount int) seededAccessExpected {
+	t.Helper()
+	tracker := NewAccessTracker()
+	base := time.Date(2026, 12, 1, 1, 0, 0, 0, time.UTC)
+
+	devices := make([]AccessDeviceRecord, 0, deviceCount)
+	exp := seededAccessExpected{
+		tracker:       tracker,
+		uniqueDevices: deviceCount,
+	}
+	for i := 0; i < deviceCount; i++ {
+		pageHits := int64(1 + (i % 3))
+		apiHits := int64(2 + (i % 4))
+		denied := int64(0)
+		if i%5 == 0 {
+			denied = 1
+		}
+		total := pageHits + apiHits
+		mac := ""
+		macSrc := "INTERNET_FINGERPRINT"
+		key := fmt.Sprintf("fp:FP-%012d", i)
+		if i%2 == 0 {
+			mac = fmt.Sprintf("AA:BB:CC:DD:%02X:%02X", i/256, i%256)
+			macSrc = "HEADER_X_DEVICE_MAC"
+			key = "mac:" + mac
+			exp.macKnownDevices++
+		}
+		dev := AccessDeviceRecord{
+			DeviceKey:         key,
+			MACAddress:        mac,
+			MACSource:         macSrc,
+			DeviceFingerprint: fmt.Sprintf("FP-%012d", i),
+			ClientIP:          fmt.Sprintf("203.0.113.%d", (i%200)+1),
+			UserAgent:         "Mozilla/5.0",
+			DeviceLabel:       "Windows · Chrome",
+			AccessCount:       total,
+			PageHits:          pageHits,
+			APIHits:           apiHits,
+			DeniedHits:        denied,
+			LastResource:      fmt.Sprintf("Device-%02d", i),
+			LastResourceType:  "API_DATA",
+			FirstSeenUTC:      base.Add(-time.Hour),
+			LastSeenUTC:       base.Add(time.Duration(i) * time.Minute),
+		}
+		devices = append(devices, dev)
+		exp.totalHits += total
+		exp.pageHits += pageHits
+		exp.apiHits += apiHits
+		exp.deniedHits += denied
+	}
+	for i := deviceCount - 1; i >= 0; i-- {
+		exp.deviceKeysDesc = append(exp.deviceKeysDesc, devices[i].DeviceKey)
+	}
+
+	logs := make([]AccessLogRecord, 0, logCount)
+	for i := 0; i < logCount; i++ {
+		devIdx := 0
+		if deviceCount > 0 {
+			devIdx = i % deviceCount
+		}
+		resType := "API_DATA"
+		if i%3 == 0 {
+			resType = "API_PAGE"
+		}
+		status := http.StatusOK
+		if i%10 == 0 {
+			status = http.StatusBadRequest
+		}
+		logs = append(logs, AccessLogRecord{
+			ID:                fmt.Sprintf("acc-%03d", i),
+			DeviceKey:         fmt.Sprintf("fp:FP-%012d", devIdx),
+			DeviceFingerprint: fmt.Sprintf("FP-%012d", devIdx),
+			ClientIP:          fmt.Sprintf("198.51.100.%d", (i%200)+1),
+			DeviceLabel:       "API Client",
+			ResourceType:      resType,
+			ResourcePath:      fmt.Sprintf("/api/tbsgagtech/v1/modules/devices/dev_%03d", i),
+			ResourceName:      fmt.Sprintf("Station-%03d", i),
+			TokenGeneration:   1,
+			HTTPStatus:        status,
+			AccessedAtUTC:     base.Add(time.Duration(i) * time.Second),
+		})
+	}
+	for i := logCount - 1; i >= 0; i-- {
+		exp.logIDsDesc = append(exp.logIDsDesc, logs[i].ID)
+	}
+
+	tracker.LoadState(devices, logs)
+	return exp
+}
+
+func TestPhase2_AccessPaginationDefaultsAndMultiPageBoundaries(t *testing.T) {
+	seeded := seedAccessTrackerForPagination(t, 23, 75)
+	tracker := seeded.tracker
+
+	// Default GetSummary() and GetPaginatedSummary(AccessSummaryQuery{}) return 10 items per page
+	defSum := tracker.GetSummary()
+	zeroQuerySum := tracker.GetPaginatedSummary(AccessSummaryQuery{})
+	for label, sum := range map[string]AccessSummary{"GetSummary": defSum, "GetPaginatedSummary{}": zeroQuerySum} {
+		if len(sum.Devices) != 10 {
+			t.Fatalf("%s: expected 10 devices on default page 1, got %d", label, len(sum.Devices))
+		}
+		if len(sum.RecentLogs) != 10 {
+			t.Fatalf("%s: expected 10 logs on default page 1, got %d", label, len(sum.RecentLogs))
+		}
+		if sum.DevicesPagination != (PaginationMeta{Page: 1, PageSize: 10, TotalCount: 23, TotalPages: 3}) {
+			t.Fatalf("%s: unexpected devices_pagination: %+v", label, sum.DevicesPagination)
+		}
+		if sum.LogsPagination != (PaginationMeta{Page: 1, PageSize: 10, TotalCount: 75, TotalPages: 8}) {
+			t.Fatalf("%s: unexpected logs_pagination: %+v", label, sum.LogsPagination)
+		}
+		if sum.Devices[0].DeviceKey != seeded.deviceKeysDesc[0] || sum.Devices[9].DeviceKey != seeded.deviceKeysDesc[9] {
+			t.Fatalf("%s: unexpected first/last device on page 1: %s .. %s", label, sum.Devices[0].DeviceKey, sum.Devices[9].DeviceKey)
+		}
+		if sum.RecentLogs[0].ID != seeded.logIDsDesc[0] || sum.RecentLogs[9].ID != seeded.logIDsDesc[9] {
+			t.Fatalf("%s: unexpected first/last log on page 1: %s .. %s", label, sum.RecentLogs[0].ID, sum.RecentLogs[9].ID)
+		}
+	}
+
+	// Middle page (page 2 -> 10 devices, 10 logs)
+	mid := tracker.GetPaginatedSummary(AccessSummaryQuery{DevicesPage: 2, DevicesPageSize: 10, LogsPage: 2, LogsPageSize: 10})
+	if len(mid.Devices) != 10 || mid.Devices[0].DeviceKey != seeded.deviceKeysDesc[10] || mid.Devices[9].DeviceKey != seeded.deviceKeysDesc[19] {
+		t.Fatalf("unexpected devices page 2: len=%d", len(mid.Devices))
+	}
+	if len(mid.RecentLogs) != 10 || mid.RecentLogs[0].ID != seeded.logIDsDesc[10] || mid.RecentLogs[9].ID != seeded.logIDsDesc[19] {
+		t.Fatalf("unexpected logs page 2: len=%d", len(mid.RecentLogs))
+	}
+
+	// Verify > 60 logs are reachable (page 7 -> 10 items [60..69], page 8 -> partial last page 5 items [70..74])
+	p7Logs, p7Meta := tracker.GetPaginatedLogs(7, 10)
+	if len(p7Logs) != 10 || p7Meta.Page != 7 || p7Meta.TotalCount != 75 || p7Meta.TotalPages != 8 {
+		t.Fatalf("unexpected logs page 7: len=%d meta=%+v", len(p7Logs), p7Meta)
+	}
+	if p7Logs[0].ID != seeded.logIDsDesc[60] || p7Logs[9].ID != seeded.logIDsDesc[69] {
+		t.Fatalf("unexpected logs on page 7 (>60 reachable check): %s .. %s", p7Logs[0].ID, p7Logs[9].ID)
+	}
+
+	// Partial last page (devices page 3 -> 3 items; logs page 8 -> 5 items)
+	last := tracker.GetPaginatedSummary(AccessSummaryQuery{DevicesPage: 3, DevicesPageSize: 10, LogsPage: 8, LogsPageSize: 10})
+	if len(last.Devices) != 3 || last.Devices[0].DeviceKey != seeded.deviceKeysDesc[20] || last.Devices[2].DeviceKey != seeded.deviceKeysDesc[22] {
+		t.Fatalf("expected 3 devices on partial last page 3, got %d (%+v)", len(last.Devices), last.Devices)
+	}
+	if len(last.RecentLogs) != 5 || last.RecentLogs[0].ID != seeded.logIDsDesc[70] || last.RecentLogs[4].ID != seeded.logIDsDesc[74] {
+		t.Fatalf("expected 5 logs on partial last page 8, got %d (%+v)", len(last.RecentLogs), last.RecentLogs)
+	}
+
+	// Out-of-range page (page 99 -> non-nil empty slices with accurate totals)
+	oor := tracker.GetPaginatedSummary(AccessSummaryQuery{DevicesPage: 99, DevicesPageSize: 10, LogsPage: 99, LogsPageSize: 10})
+	if oor.Devices == nil || len(oor.Devices) != 0 {
+		t.Fatalf("expected non-nil empty devices slice on out-of-range page, got %#v", oor.Devices)
+	}
+	if oor.RecentLogs == nil || len(oor.RecentLogs) != 0 {
+		t.Fatalf("expected non-nil empty logs slice on out-of-range page, got %#v", oor.RecentLogs)
+	}
+	if oor.DevicesPagination != (PaginationMeta{Page: 99, PageSize: 10, TotalCount: 23, TotalPages: 3}) {
+		t.Fatalf("unexpected out-of-range devices_pagination: %+v", oor.DevicesPagination)
+	}
+	if oor.LogsPagination != (PaginationMeta{Page: 99, PageSize: 10, TotalCount: 75, TotalPages: 8}) {
+		t.Fatalf("unexpected out-of-range logs_pagination: %+v", oor.LogsPagination)
+	}
+}
+
+func TestPhase2_AccessPaginationEmptyAndNilTracker(t *testing.T) {
+	empty := NewAccessTracker()
+	sum := empty.GetSummary()
+	if sum.Devices == nil || len(sum.Devices) != 0 {
+		t.Fatalf("expected non-nil empty devices slice, got %#v", sum.Devices)
+	}
+	if sum.RecentLogs == nil || len(sum.RecentLogs) != 0 {
+		t.Fatalf("expected non-nil empty logs slice, got %#v", sum.RecentLogs)
+	}
+	if sum.DevicesPagination != (PaginationMeta{Page: 1, PageSize: 10, TotalCount: 0, TotalPages: 0}) {
+		t.Fatalf("unexpected empty devices_pagination: %+v", sum.DevicesPagination)
+	}
+	if sum.LogsPagination != (PaginationMeta{Page: 1, PageSize: 10, TotalCount: 0, TotalPages: 0}) {
+		t.Fatalf("unexpected empty logs_pagination: %+v", sum.LogsPagination)
+	}
+	if sum.TotalHits != 0 || sum.PageHits != 0 || sum.APIHits != 0 || sum.DeniedHits != 0 || sum.UniqueDevices != 0 || sum.MACKnownDevices != 0 {
+		t.Fatalf("expected zero KPIs on empty tracker, got %+v", sum)
+	}
+
+	devs, devMeta := empty.GetPaginatedDevices(1, 10)
+	if devs == nil || len(devs) != 0 || devMeta.TotalCount != 0 || devMeta.TotalPages != 0 {
+		t.Fatalf("unexpected empty GetPaginatedDevices: devs=%#v meta=%+v", devs, devMeta)
+	}
+	logs, logMeta := empty.GetPaginatedLogs(1, 10)
+	if logs == nil || len(logs) != 0 || logMeta.TotalCount != 0 || logMeta.TotalPages != 0 {
+		t.Fatalf("unexpected empty GetPaginatedLogs: logs=%#v meta=%+v", logs, logMeta)
+	}
+
+	var nilTracker *AccessTracker
+	nilSum := nilTracker.GetSummary()
+	if nilSum.Devices == nil || nilSum.RecentLogs == nil || nilSum.DevicesPagination.TotalPages != 0 || nilSum.LogsPagination.TotalPages != 0 {
+		t.Fatalf("unexpected nil tracker summary: %+v", nilSum)
+	}
+	nilDevs, _ := nilTracker.GetPaginatedDevices(1, 10)
+	nilLogs, _ := nilTracker.GetPaginatedLogs(1, 10)
+	if nilDevs == nil || nilLogs == nil {
+		t.Fatalf("expected non-nil slices from nil AccessTracker")
+	}
+}
+
+func TestPhase2_AccessPaginationIndependencePartitionOrderAndKPIInvariance(t *testing.T) {
+	seeded := seedAccessTrackerForPagination(t, 23, 75)
+	tracker := seeded.tracker
+
+	// Independent device vs log pagination (devices_page=2, logs_page=4)
+	indep := tracker.GetPaginatedSummary(AccessSummaryQuery{
+		DevicesPage:     2,
+		DevicesPageSize: 10,
+		LogsPage:        4,
+		LogsPageSize:    10,
+	})
+	if indep.DevicesPagination.Page != 2 || indep.LogsPagination.Page != 4 {
+		t.Fatalf("expected independent pages 2 & 4, got %+v / %+v", indep.DevicesPagination, indep.LogsPagination)
+	}
+	if indep.Devices[0].DeviceKey != seeded.deviceKeysDesc[10] || indep.RecentLogs[0].ID != seeded.logIDsDesc[30] {
+		t.Fatalf("cross-contamination between device and log pagination: dev0=%s log0=%s", indep.Devices[0].DeviceKey, indep.RecentLogs[0].ID)
+	}
+
+	// Global KPI invariance across all pages (including out-of-range)
+	for _, q := range []AccessSummaryQuery{
+		{DevicesPage: 1, DevicesPageSize: 10, LogsPage: 1, LogsPageSize: 10},
+		{DevicesPage: 2, DevicesPageSize: 10, LogsPage: 4, LogsPageSize: 10},
+		{DevicesPage: 3, DevicesPageSize: 10, LogsPage: 8, LogsPageSize: 10},
+		{DevicesPage: 99, DevicesPageSize: 10, LogsPage: 99, LogsPageSize: 10},
+	} {
+		sum := tracker.GetPaginatedSummary(q)
+		if sum.TotalHits != seeded.totalHits ||
+			sum.PageHits != seeded.pageHits ||
+			sum.APIHits != seeded.apiHits ||
+			sum.DeniedHits != seeded.deniedHits ||
+			sum.UniqueDevices != seeded.uniqueDevices ||
+			sum.MACKnownDevices != seeded.macKnownDevices {
+			t.Fatalf("KPI mismatch for query %+v: got %+v, want total=%d page=%d api=%d denied=%d uniq=%d mac=%d",
+				q, sum, seeded.totalHits, seeded.pageHits, seeded.apiHits, seeded.deniedHits, seeded.uniqueDevices, seeded.macKnownDevices)
+		}
+	}
+
+	// Complete partition check for devices across pages 1..3 (zero duplicates, preserved order)
+	seenDevs := make(map[string]bool, 23)
+	collectedDevs := make([]string, 0, 23)
+	for p := 1; p <= 3; p++ {
+		pageDevs, meta := tracker.GetPaginatedDevices(p, 10)
+		if meta.Page != p || meta.TotalCount != 23 || meta.TotalPages != 3 {
+			t.Fatalf("unexpected device meta on page %d: %+v", p, meta)
+		}
+		for i, d := range pageDevs {
+			if seenDevs[d.DeviceKey] {
+				t.Fatalf("duplicate device %s across pages", d.DeviceKey)
+			}
+			seenDevs[d.DeviceKey] = true
+			collectedDevs = append(collectedDevs, d.DeviceKey)
+			if i > 0 && d.LastSeenUTC.After(pageDevs[i-1].LastSeenUTC) {
+				t.Fatalf("device descending order violated on page %d", p)
+			}
+		}
+	}
+	if len(collectedDevs) != 23 {
+		t.Fatalf("expected 23 devices across partition, got %d", len(collectedDevs))
+	}
+	for i := range seeded.deviceKeysDesc {
+		if collectedDevs[i] != seeded.deviceKeysDesc[i] {
+			t.Fatalf("device partition mismatch at idx %d: got %s want %s", i, collectedDevs[i], seeded.deviceKeysDesc[i])
+		}
+	}
+
+	// Complete partition check for logs across pages 1..8 (zero duplicates, preserved order)
+	seenLogs := make(map[string]bool, 75)
+	collectedLogs := make([]string, 0, 75)
+	for p := 1; p <= 8; p++ {
+		pageLogs, meta := tracker.GetPaginatedLogs(p, 10)
+		if meta.Page != p || meta.TotalCount != 75 || meta.TotalPages != 8 {
+			t.Fatalf("unexpected log meta on page %d: %+v", p, meta)
+		}
+		for i, l := range pageLogs {
+			if seenLogs[l.ID] {
+				t.Fatalf("duplicate log %s across pages", l.ID)
+			}
+			seenLogs[l.ID] = true
+			collectedLogs = append(collectedLogs, l.ID)
+			if i > 0 && l.AccessedAtUTC.After(pageLogs[i-1].AccessedAtUTC) {
+				t.Fatalf("log descending order violated on page %d", p)
+			}
+		}
+	}
+	if len(collectedLogs) != 75 {
+		t.Fatalf("expected 75 logs across partition, got %d", len(collectedLogs))
+	}
+	for i := range seeded.logIDsDesc {
+		if collectedLogs[i] != seeded.logIDsDesc[i] {
+			t.Fatalf("log partition mismatch at idx %d: got %s want %s", i, collectedLogs[i], seeded.logIDsDesc[i])
+		}
+	}
+}
+
+func TestPhase2_AccessPaginationNormalizationClampingAndLiveRecordAccess(t *testing.T) {
+	seeded := seedAccessTrackerForPagination(t, 23, 75)
+	tracker := seeded.tracker
+
+	// page <= 0 -> 1; page_size <= 0 -> 10; page_size > 100 -> 100
+	sumNeg := tracker.GetPaginatedSummary(AccessSummaryQuery{
+		DevicesPage:     -4,
+		DevicesPageSize: 0,
+		LogsPage:        0,
+		LogsPageSize:    500,
+	})
+	if sumNeg.DevicesPagination != (PaginationMeta{Page: 1, PageSize: 10, TotalCount: 23, TotalPages: 3}) {
+		t.Fatalf("expected normalized devices_pagination (1,10), got %+v", sumNeg.DevicesPagination)
+	}
+	if len(sumNeg.Devices) != 10 {
+		t.Fatalf("expected 10 devices with normalized page_size, got %d", len(sumNeg.Devices))
+	}
+	if sumNeg.LogsPagination != (PaginationMeta{Page: 1, PageSize: 100, TotalCount: 75, TotalPages: 1}) {
+		t.Fatalf("expected clamped logs_pagination (1,100), got %+v", sumNeg.LogsPagination)
+	}
+	if len(sumNeg.RecentLogs) != 75 {
+		t.Fatalf("expected all 75 logs when clamped page_size=100, got %d", len(sumNeg.RecentLogs))
+	}
+
+	devsClamped, devMeta := tracker.GetPaginatedDevices(0, 999)
+	if devMeta.Page != 1 || devMeta.PageSize != 100 || len(devsClamped) != 23 {
+		t.Fatalf("unexpected GetPaginatedDevices clamping: len=%d meta=%+v", len(devsClamped), devMeta)
+	}
+	logsNeg, logMeta := tracker.GetPaginatedLogs(-2, -5)
+	if logMeta.Page != 1 || logMeta.PageSize != 10 || len(logsNeg) != 10 {
+		t.Fatalf("unexpected GetPaginatedLogs normalization: len=%d meta=%+v", len(logsNeg), logMeta)
+	}
+
+	// Tie-breaker determinism when LastSeenUTC matches
+	tieTracker := NewAccessTracker()
+	sameTs := time.Date(2026, 12, 1, 5, 0, 0, 0, time.UTC)
+	tieTracker.LoadState([]AccessDeviceRecord{
+		{DeviceKey: "fp:B", AccessCount: 5, LastSeenUTC: sameTs},
+		{DeviceKey: "fp:A", AccessCount: 5, LastSeenUTC: sameTs},
+		{DeviceKey: "fp:C", AccessCount: 9, LastSeenUTC: sameTs},
+	}, nil)
+	tieDevs, _ := tieTracker.GetPaginatedDevices(1, 10)
+	if len(tieDevs) != 3 || tieDevs[0].DeviceKey != "fp:C" || tieDevs[1].DeviceKey != "fp:A" || tieDevs[2].DeviceKey != "fp:B" {
+		t.Fatalf("unexpected tie-breaker sort order: %+v", tieDevs)
+	}
+
+	// Live RecordAccess path (>10 devices & >10 logs)
+	live := NewAccessTracker()
+	for i := 0; i < 15; i++ {
+		req := httptest.NewRequest(http.MethodGet, fmt.Sprintf("/api/tbsgagtech/v1/modules/devices/dev_%d", i), nil)
+		req.Header.Set("CF-Connecting-IP", fmt.Sprintf("198.51.100.%d", i+1))
+		req.Header.Set("X-Device-MAC", fmt.Sprintf("DE:AD:BE:EF:00:%02X", i))
+		live.RecordAccess(context.Background(), req, "API_DATA", req.URL.Path, fmt.Sprintf("Dev-%02d", i), 1, http.StatusOK)
+	}
+	p1 := live.GetSummary()
+	if len(p1.Devices) != 10 || len(p1.RecentLogs) != 10 || p1.UniqueDevices != 15 || p1.TotalHits != 15 || p1.DevicesPagination.TotalPages != 2 || p1.LogsPagination.TotalPages != 2 {
+		t.Fatalf("unexpected live RecordAccess page 1 summary: %+v", p1)
+	}
+	p2 := live.GetPaginatedSummary(AccessSummaryQuery{DevicesPage: 2, DevicesPageSize: 10, LogsPage: 2, LogsPageSize: 10})
+	if len(p2.Devices) != 5 || len(p2.RecentLogs) != 5 {
+		t.Fatalf("expected 5 devices and 5 logs on live page 2, got devs=%d logs=%d", len(p2.Devices), len(p2.RecentLogs))
+	}
+}
+
+func TestPhase2_PaginateBoundsMaxIntOverflowGuard(t *testing.T) {
+	tracker := NewAccessTracker()
+	for i := 0; i < 15; i++ {
+		req := httptest.NewRequest(http.MethodGet, fmt.Sprintf("/api/tbsgagtech/v1/modules/devices/dev_%d", i), nil)
+		req.Header.Set("CF-Connecting-IP", fmt.Sprintf("203.0.113.%d", i+1))
+		tracker.RecordAccess(context.Background(), req, "API_DATA", req.URL.Path, fmt.Sprintf("Dev-%02d", i), 1, http.StatusOK)
+	}
+
+	sum := tracker.GetPaginatedSummary(AccessSummaryQuery{
+		DevicesPage:     math.MaxInt,
+		DevicesPageSize: 10,
+		LogsPage:        math.MaxInt,
+		LogsPageSize:    10,
+	})
+	if sum.Devices == nil || len(sum.Devices) != 0 {
+		t.Fatalf("expected non-nil empty devices slice on math.MaxInt page, got %+v", sum.Devices)
+	}
+	if sum.RecentLogs == nil || len(sum.RecentLogs) != 0 {
+		t.Fatalf("expected non-nil empty logs slice on math.MaxInt page, got %+v", sum.RecentLogs)
+	}
+	if sum.DevicesPagination.TotalCount != 15 || sum.DevicesPagination.TotalPages != 2 {
+		t.Fatalf("unexpected devices pagination meta on overflow page: %+v", sum.DevicesPagination)
+	}
+	if sum.LogsPagination.TotalCount != 15 || sum.LogsPagination.TotalPages != 2 {
+		t.Fatalf("unexpected logs pagination meta on overflow page: %+v", sum.LogsPagination)
+	}
+
+	devs, devMeta := tracker.GetPaginatedDevices(math.MaxInt, 100)
+	if devs == nil || len(devs) != 0 || devMeta.TotalPages != 1 {
+		t.Fatalf("unexpected GetPaginatedDevices overflow result: len=%d nil=%v meta=%+v", len(devs), devs == nil, devMeta)
+	}
+	logs, logMeta := tracker.GetPaginatedLogs(math.MaxInt, 100)
+	if logs == nil || len(logs) != 0 || logMeta.TotalPages != 1 {
+		t.Fatalf("unexpected GetPaginatedLogs overflow result: len=%d nil=%v meta=%+v", len(logs), logs == nil, logMeta)
 	}
 }

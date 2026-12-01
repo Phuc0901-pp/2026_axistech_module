@@ -27,7 +27,21 @@ import (
 type AccessDeviceRecord = domain.AccessDeviceRecord
 type AccessLogRecord = domain.AccessLogRecord
 type AccessSummary = domain.AccessSummary
+type PaginationMeta = domain.PaginationMeta
 type EmailReportRecord = domain.EmailReportRecord
+
+const (
+	defaultAccessPageSize = 10
+	maxAccessPageSize     = 100
+)
+
+// AccessSummaryQuery configures independent pagination for tracked devices and access logs.
+type AccessSummaryQuery struct {
+	DevicesPage     int
+	DevicesPageSize int
+	LogsPage        int
+	LogsPageSize    int
+}
 
 var macRegex = regexp.MustCompile(`^([0-9A-Fa-f]{2}[:-]){5}[0-9A-Fa-f]{2}$`)
 
@@ -340,17 +354,47 @@ func (t *AccessTracker) RecordAccess(_ context.Context, r *http.Request, resourc
 	}
 }
 
-// GetSummary returns aggregated device telemetry and up to 60 newest access logs.
-func (t *AccessTracker) GetSummary() AccessSummary {
-	if t == nil {
-		return AccessSummary{Devices: []AccessDeviceRecord{}, RecentLogs: []AccessLogRecord{}}
+func normalizePaginationParams(page, pageSize int) (int, int) {
+	if page <= 0 {
+		page = 1
 	}
-	t.mu.RLock()
-	defer t.mu.RUnlock()
+	if pageSize <= 0 {
+		pageSize = defaultAccessPageSize
+	}
+	if pageSize > maxAccessPageSize {
+		pageSize = maxAccessPageSize
+	}
+	return page, pageSize
+}
 
-	var total, pageHits, apiHits, denied int64
-	macKnown := 0
-	devs := make([]AccessDeviceRecord, 0, len(t.devices))
+func paginateBounds(totalCount, page, pageSize int) (int, int, PaginationMeta) {
+	if totalCount < 0 {
+		totalCount = 0
+	}
+	safePage, safeSize := normalizePaginationParams(page, pageSize)
+	totalPages := 0
+	if totalCount > 0 {
+		totalPages = (totalCount-1)/safeSize + 1
+	}
+	meta := PaginationMeta{
+		Page:       safePage,
+		PageSize:   safeSize,
+		TotalCount: totalCount,
+		TotalPages: totalPages,
+	}
+	if totalCount == 0 || safePage > totalPages {
+		return totalCount, totalCount, meta
+	}
+	start := (safePage - 1) * safeSize
+	end := totalCount
+	if totalCount-start > safeSize {
+		end = start + safeSize
+	}
+	return start, end, meta
+}
+
+func (t *AccessTracker) snapshotDevicesLocked() (devs []AccessDeviceRecord, total, pageHits, apiHits, denied int64, macKnown int) {
+	devs = make([]AccessDeviceRecord, 0, len(t.devices))
 	for _, d := range t.devices {
 		devs = append(devs, *d)
 		total += d.AccessCount
@@ -363,28 +407,106 @@ func (t *AccessTracker) GetSummary() AccessSummary {
 	}
 	sort.Slice(devs, func(i, j int) bool {
 		if devs[i].LastSeenUTC.Equal(devs[j].LastSeenUTC) {
+			if devs[i].AccessCount == devs[j].AccessCount {
+				return devs[i].DeviceKey < devs[j].DeviceKey
+			}
 			return devs[i].AccessCount > devs[j].AccessCount
 		}
 		return devs[i].LastSeenUTC.After(devs[j].LastSeenUTC)
 	})
+	return devs, total, pageHits, apiHits, denied, macKnown
+}
 
-	limit := len(t.logs)
-	if limit > 60 {
-		limit = 60
+// GetPaginatedDevices returns a single page of tracked access devices ordered by most recent access.
+func (t *AccessTracker) GetPaginatedDevices(page, pageSize int) ([]AccessDeviceRecord, PaginationMeta) {
+	if t == nil {
+		_, _, meta := paginateBounds(0, page, pageSize)
+		return []AccessDeviceRecord{}, meta
 	}
-	recent := make([]AccessLogRecord, limit)
-	copy(recent, t.logs[:limit])
+	t.mu.RLock()
+	defer t.mu.RUnlock()
+
+	devs, _, _, _, _, _ := t.snapshotDevicesLocked()
+	start, end, meta := paginateBounds(len(devs), page, pageSize)
+	if start >= len(devs) {
+		return []AccessDeviceRecord{}, meta
+	}
+	paged := make([]AccessDeviceRecord, end-start)
+	copy(paged, devs[start:end])
+	return paged, meta
+}
+
+// GetPaginatedLogs returns a single page of retained access logs (up to maxLogs) ordered newest first.
+func (t *AccessTracker) GetPaginatedLogs(page, pageSize int) ([]AccessLogRecord, PaginationMeta) {
+	if t == nil {
+		_, _, meta := paginateBounds(0, page, pageSize)
+		return []AccessLogRecord{}, meta
+	}
+	t.mu.RLock()
+	defer t.mu.RUnlock()
+
+	start, end, meta := paginateBounds(len(t.logs), page, pageSize)
+	if start >= len(t.logs) {
+		return []AccessLogRecord{}, meta
+	}
+	paged := make([]AccessLogRecord, end-start)
+	copy(paged, t.logs[start:end])
+	return paged, meta
+}
+
+// GetPaginatedSummary returns global KPIs across all devices along with independently paginated devices and access logs.
+func (t *AccessTracker) GetPaginatedSummary(q AccessSummaryQuery) AccessSummary {
+	if t == nil {
+		_, _, devMeta := paginateBounds(0, q.DevicesPage, q.DevicesPageSize)
+		_, _, logMeta := paginateBounds(0, q.LogsPage, q.LogsPageSize)
+		return AccessSummary{
+			Devices:           []AccessDeviceRecord{},
+			RecentLogs:        []AccessLogRecord{},
+			DevicesPagination: devMeta,
+			LogsPagination:    logMeta,
+		}
+	}
+	t.mu.RLock()
+	defer t.mu.RUnlock()
+
+	devs, total, pageHits, apiHits, denied, macKnown := t.snapshotDevicesLocked()
+
+	dStart, dEnd, devMeta := paginateBounds(len(devs), q.DevicesPage, q.DevicesPageSize)
+	pagedDevs := []AccessDeviceRecord{}
+	if dStart < len(devs) {
+		pagedDevs = make([]AccessDeviceRecord, dEnd-dStart)
+		copy(pagedDevs, devs[dStart:dEnd])
+	}
+
+	lStart, lEnd, logMeta := paginateBounds(len(t.logs), q.LogsPage, q.LogsPageSize)
+	pagedLogs := []AccessLogRecord{}
+	if lStart < len(t.logs) {
+		pagedLogs = make([]AccessLogRecord, lEnd-lStart)
+		copy(pagedLogs, t.logs[lStart:lEnd])
+	}
 
 	return AccessSummary{
-		TotalHits:       total,
-		PageHits:        pageHits,
-		APIHits:         apiHits,
-		DeniedHits:      denied,
-		UniqueDevices:   len(devs),
-		MACKnownDevices: macKnown,
-		Devices:         devs,
-		RecentLogs:      recent,
+		TotalHits:         total,
+		PageHits:          pageHits,
+		APIHits:           apiHits,
+		DeniedHits:        denied,
+		UniqueDevices:     len(devs),
+		MACKnownDevices:   macKnown,
+		Devices:           pagedDevs,
+		RecentLogs:        pagedLogs,
+		DevicesPagination: devMeta,
+		LogsPagination:    logMeta,
 	}
+}
+
+// GetSummary returns aggregated device telemetry and the first page (10 records) of devices and access logs.
+func (t *AccessTracker) GetSummary() AccessSummary {
+	return t.GetPaginatedSummary(AccessSummaryQuery{
+		DevicesPage:     1,
+		DevicesPageSize: defaultAccessPageSize,
+		LogsPage:        1,
+		LogsPageSize:    defaultAccessPageSize,
+	})
 }
 
 // StatsSince computes hit totals and top active devices since the specified UTC cutoff.

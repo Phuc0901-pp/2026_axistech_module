@@ -6,11 +6,13 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 
 	"github.com/tanbaocorp/axisstream-erp/internal/domain"
 	"github.com/tanbaocorp/axisstream-erp/internal/security"
+	"github.com/tanbaocorp/axisstream-erp/internal/service"
 )
 
 type tokenPolicyUpdateReq struct {
@@ -116,8 +118,60 @@ func (h *Handler) PostTokensRotate(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-func (h *Handler) GetAccessSummary(w http.ResponseWriter, _ *http.Request) {
-	writeJSON(w, http.StatusOK, h.access.GetSummary())
+func parseAccessParam(r *http.Request, key string, omittedFallback, invalidFallback, minVal, maxVal int) int {
+	if r == nil {
+		return omittedFallback
+	}
+	raw := strings.TrimSpace(r.URL.Query().Get(key))
+	if raw == "" {
+		return omittedFallback
+	}
+	v, err := strconv.Atoi(raw)
+	if err != nil || v < minVal {
+		return invalidFallback
+	}
+	if maxVal > 0 && v > maxVal {
+		return maxVal
+	}
+	return v
+}
+
+func (h *Handler) GetAccessSummary(w http.ResponseWriter, r *http.Request) {
+	defaultPage, defaultPageSize := 1, 10
+	if r != nil {
+		defaultPage, defaultPageSize = parsePageParams(r, 10)
+	}
+	q := service.AccessSummaryQuery{
+		DevicesPage:     parseAccessParam(r, "devices_page", defaultPage, 1, 1, 0),
+		DevicesPageSize: parseAccessParam(r, "devices_page_size", defaultPageSize, 10, 1, 100),
+		LogsPage:        parseAccessParam(r, "logs_page", defaultPage, 1, 1, 0),
+		LogsPageSize:    parseAccessParam(r, "logs_page_size", defaultPageSize, 10, 1, 100),
+	}
+	writeJSON(w, http.StatusOK, h.access.GetPaginatedSummary(q))
+}
+
+func (h *Handler) GetAccessDevices(w http.ResponseWriter, r *http.Request) {
+	page, pageSize := 1, 10
+	if r != nil {
+		page, pageSize = parsePageParams(r, 10)
+	}
+	devices, meta := h.access.GetPaginatedDevices(page, pageSize)
+	writeJSON(w, http.StatusOK, map[string]any{
+		"devices":    devices,
+		"pagination": meta,
+	})
+}
+
+func (h *Handler) GetAccessLogs(w http.ResponseWriter, r *http.Request) {
+	page, pageSize := 1, 10
+	if r != nil {
+		page, pageSize = parsePageParams(r, 10)
+	}
+	logs, meta := h.access.GetPaginatedLogs(page, pageSize)
+	writeJSON(w, http.StatusOK, map[string]any{
+		"logs":       logs,
+		"pagination": meta,
+	})
 }
 
 func (h *Handler) GetDailyReports(w http.ResponseWriter, _ *http.Request) {

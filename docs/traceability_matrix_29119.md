@@ -138,3 +138,5 @@
 | REQ-SEC-19: Salted PBKDF2 User Seed Migration | AXS-AUTH-T1 | UT-074 | Verify `005_users_and_sessions.sql` creates `core.users`/`core.user_sessions` with `pbkdf2_sha256$` digest only |
 | REQ-SEC-20: Login/Logout Session Cookie & Audit | ERP-AUTH-T1 | G-UT-061 | Verify `POST /api/auth/login` tries counter (`401`), HMAC `axistech_session` cookie (`200`), `/api/auth/me`, `/api/auth/logout` |
 | REQ-UI-14: Module Axistech Branding, #062 Login & Mobile Focus | ERP-UX-T3 | G-UT-062 | Verify `/img/logo.png`, `#062` login view, `overflow-x: clip` sticky sidebar & mobile Focus Chart Switcher |
+| REQ-API-11: Access Monitor 10/Page API Pagination | ERP-P2-PAG-1 | Phase2-PAG-UT | Verify `AccessTracker` & `/api/erp/v1/access/{summary,devices,logs}` default 10/page, >60 logs, boundaries, clamping, non-null empty slices & KPI invariance |
+| REQ-UI-15: Access Monitor 10/Page UI Pagination | ERP-P2-PAG-2 | G-UT-074 | Verify `#accessDevicesPagination`, `#accessLogsPagination`, `ACCESS_PAGE_SIZE = 10`, `${pageSize} records/page`, `escapeHtml()`, `data-label=` & zero `onclick=` |

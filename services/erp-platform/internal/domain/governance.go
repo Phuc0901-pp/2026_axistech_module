@@ -38,16 +38,26 @@ type AccessLogRecord struct {
 	AccessedAtUTC     time.Time `json:"accessed_at_utc"`
 }
 
+// PaginationMeta describes 1-based page metadata for paginated governance responses.
+type PaginationMeta struct {
+	Page       int `json:"page"`
+	PageSize   int `json:"page_size"`
+	TotalCount int `json:"total_count"`
+	TotalPages int `json:"total_pages"`
+}
+
 // AccessSummary summarizes tracked devices and recent module access activity.
 type AccessSummary struct {
-	TotalHits       int64                `json:"total_hits"`
-	PageHits        int64                `json:"page_hits"`
-	APIHits         int64                `json:"api_hits"`
-	DeniedHits      int64                `json:"denied_hits"`
-	UniqueDevices   int                  `json:"unique_devices"`
-	MACKnownDevices int                  `json:"mac_known_devices"`
-	Devices         []AccessDeviceRecord `json:"devices"`
-	RecentLogs      []AccessLogRecord    `json:"recent_logs"`
+	TotalHits         int64                `json:"total_hits"`
+	PageHits          int64                `json:"page_hits"`
+	APIHits           int64                `json:"api_hits"`
+	DeniedHits        int64                `json:"denied_hits"`
+	UniqueDevices     int                  `json:"unique_devices"`
+	MACKnownDevices   int                  `json:"mac_known_devices"`
+	Devices           []AccessDeviceRecord `json:"devices"`
+	RecentLogs        []AccessLogRecord    `json:"recent_logs"`
+	DevicesPagination PaginationMeta       `json:"devices_pagination"`
+	LogsPagination    PaginationMeta       `json:"logs_pagination"`
 }
 
 // EmailReportRecord stores metadata and rendered HTML of a daily Vietnamese access report.

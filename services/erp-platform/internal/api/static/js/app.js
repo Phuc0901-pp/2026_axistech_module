@@ -3,6 +3,7 @@
   const MAX_SERIES_POINTS = 48;
   const PAGE_SIZE = 20;
   const API_MODULE_PAGE_SIZE = 10;
+  const ACCESS_PAGE_SIZE = 10;
   const TAB_ROUTES = {
     overview: "/tbsgagtech/v1/overview",
     telemetry: "/tbsgagtech/v1/telemetry",
@@ -27,6 +28,8 @@
     apiModuleMetric: "",
     apiModuleForecastMetric: "temperature",
     apiModulePage: 1,
+    accessDevicesPage: 1,
+    accessLogsPage: 1,
     moduleCatalog: { devices: [], forecasts: [] },
     theme: localStorage.getItem("axs_theme") || "dark",
     dash: null,
@@ -135,7 +138,7 @@
     const totalPages = Math.max(1, Math.ceil(totalItems / pageSize));
     const safePage = Math.min(Math.max(1, currentPage), totalPages);
     if (!totalItems) {
-      pagerEl.innerHTML = `<span class="kpi-sub">0 records (20 records/page)</span>`;
+      pagerEl.innerHTML = `<span class="kpi-sub">0 records (${pageSize} records/page)</span>`;
       return 1;
     }
     const startIdx = (safePage - 1) * pageSize + 1;
@@ -1525,7 +1528,28 @@
     }
   }
 
-  function renderAccessMonitor() {
+  let accessFetchSeq = 0;
+
+  function buildAccessSummaryUrl() {
+    const devPage = Math.max(1, Number(state.accessDevicesPage) || 1);
+    const logPage = Math.max(1, Number(state.accessLogsPage) || 1);
+    return `/api/erp/v1/access/summary?devices_page=${devPage}&devices_page_size=${ACCESS_PAGE_SIZE}&logs_page=${logPage}&logs_page_size=${ACCESS_PAGE_SIZE}`;
+  }
+
+  async function fetchAccessSummaryPage(opts = {}) {
+    const seq = ++accessFetchSeq;
+    try {
+      const acc = await api(buildAccessSummaryUrl());
+      if (seq !== accessFetchSeq) return;
+      state.accessSummary = acc;
+      renderAccessMonitor(opts);
+      window.ERPIcons.refresh();
+    } catch (err) {
+      console.error(err);
+    }
+  }
+
+  function renderAccessMonitor(opts = {}) {
     const sum = state.accessSummary || {};
     const totalHits = Number(sum.total_hits || 0);
     const uniqueDevices = Number(sum.unique_devices || 0);
@@ -1538,9 +1562,40 @@
     if ($("accessMacKnown")) $("accessMacKnown").textContent = String(macKnown);
     if ($("accessDeniedHits")) $("accessDeniedHits").textContent = String(deniedHits);
 
+    const devs = (sum.devices || []).slice(0, ACCESS_PAGE_SIZE);
+    const devTotal = Number(sum.devices_pagination?.total_count ?? (sum.devices || []).length);
+    const devPageSize = Number(sum.devices_pagination?.page_size || ACCESS_PAGE_SIZE);
+    const devTotalPages = Number(sum.devices_pagination?.total_pages ?? (devTotal > 0 ? Math.ceil(devTotal / devPageSize) : 0));
+
+    const logs = (sum.recent_logs || []).slice(0, ACCESS_PAGE_SIZE);
+    const logTotal = Number(sum.logs_pagination?.total_count ?? (sum.recent_logs || []).length);
+    const logPageSize = Number(sum.logs_pagination?.page_size || ACCESS_PAGE_SIZE);
+    const logTotalPages = Number(sum.logs_pagination?.total_pages ?? (logTotal > 0 ? Math.ceil(logTotal / logPageSize) : 0));
+
+    let needsClampedRefetch = false;
+    if (devTotal > 0 && state.accessDevicesPage > devTotalPages) {
+      state.accessDevicesPage = Math.max(1, devTotalPages);
+      needsClampedRefetch = true;
+    }
+    if (logTotal > 0 && state.accessLogsPage > logTotalPages) {
+      state.accessLogsPage = Math.max(1, logTotalPages);
+      needsClampedRefetch = true;
+    }
+
+    const safeDevPage = renderTablePagination(
+      $("accessDevicesPagination"),
+      devTotal,
+      state.accessDevicesPage,
+      ACCESS_PAGE_SIZE,
+      (nextPage) => {
+        state.accessDevicesPage = nextPage;
+        fetchAccessSummaryPage();
+      }
+    );
+    state.accessDevicesPage = safeDevPage;
+
     const devBody = $("accessDevicesBody");
     if (devBody) {
-      const devs = sum.devices || [];
       devBody.innerHTML = devs.map((d) => {
         const macText = d.mac_address
           ? `<strong>${escapeHtml(d.mac_address)}</strong><div class="kpi-sub">${escapeHtml(d.mac_source || "MAC")} · <code>${escapeHtml((d.device_fingerprint || d.device_key || "").slice(0, 12))}</code></div>`
@@ -1561,9 +1616,20 @@
       }).join("") || '<tr><td colspan="6">Chưa ghi nhận thiết bị truy cập API Page / API Data</td></tr>';
     }
 
+    const safeLogPage = renderTablePagination(
+      $("accessLogsPagination"),
+      logTotal,
+      state.accessLogsPage,
+      ACCESS_PAGE_SIZE,
+      (nextPage) => {
+        state.accessLogsPage = nextPage;
+        fetchAccessSummaryPage();
+      }
+    );
+    state.accessLogsPage = safeLogPage;
+
     const logsBody = $("accessLogsBody");
     if (logsBody) {
-      const logs = (sum.recent_logs || []).slice(0, 30);
       logsBody.innerHTML = logs.map((l) => {
         const statusNum = Number(l.http_status || 200);
         const statusBadge = statusNum >= 400 ? "badge-danger" : "badge-ok";
@@ -1580,6 +1646,10 @@
           </tr>
         `;
       }).join("") || '<tr><td colspan="6">Chưa có lịch sử truy cập gần đây</td></tr>';
+    }
+
+    if (needsClampedRefetch && !opts._clampedRetry) {
+      fetchAccessSummaryPage({ _clampedRetry: true });
     }
   }
 
@@ -1630,33 +1700,37 @@
     }
   }
 
-  function renderPhase2Governance() {
+  function renderPhase2Governance(opts = {}) {
     renderTokenGovernance();
-    renderAccessMonitor();
+    if (!opts.skipAccessMonitor) {
+      renderAccessMonitor();
+    }
     renderDailyReports();
   }
 
   async function refreshPhase2Governance() {
+    const accessSeq = ++accessFetchSeq;
     const [polRes, accRes, repRes] = await Promise.all([
       api("/api/erp/v1/tokens/policy").catch(() => null),
-      api("/api/erp/v1/access/summary").catch(() => null),
+      api(buildAccessSummaryUrl()).catch(() => null),
       api("/api/erp/v1/reports/daily").catch(() => null),
     ]);
     if (polRes) {
       state.tokenPolicy = polRes.policy || null;
       state.tokenHistory = polRes.history || [];
     }
-    if (accRes) {
+    const isCurrentAccess = accessSeq === accessFetchSeq;
+    if (accRes && isCurrentAccess) {
       state.accessSummary = accRes;
     }
     if (repRes) {
       state.dailyReports = repRes;
     }
-    renderPhase2Governance();
+    renderPhase2Governance({ skipAccessMonitor: !isCurrentAccess });
     window.ERPIcons.refresh();
   }
 
-  function rerenderAllViews() {
+  function rerenderAllViews(opts = {}) {
     if (!state.dash) return;
     renderOverview(state.dash);
     renderTelemetry(state.dash);
@@ -1664,7 +1738,7 @@
     renderFieldsAndAssets(state.fields, state.assets, state.dash.providers || []);
     renderAlertsOnly(state.incidents, state.policies, state.alertHistory);
     renderAudit(state.audit, state.security || state.dash.security || {});
-    renderPhase2Governance();
+    renderPhase2Governance(opts);
     renderApiModuleDevice();
 
     const mapPayload = {
@@ -1691,6 +1765,7 @@
     sel.value = state.projectId;
 
     const pq = `?project_id=${encodeURIComponent(state.projectId)}`;
+    const accessSeq = ++accessFetchSeq;
     const [fields, assets, policies, alertHistory, incidents, forecast, audit, hist, sec, modCatalog, tokenPol, accessSum, dailyRep] = await Promise.all([
       api(`/api/erp/v1/fields${pq}`),
       api(`/api/erp/v1/assets${pq}`),
@@ -1703,7 +1778,7 @@
       api(`/api/erp/v1/security/status`).catch(() => dash.security || null),
       api(`/api/tbsgagtech/v1/modules/catalog`).catch(() => ({ devices: [], forecasts: [] })),
       api(`/api/erp/v1/tokens/policy`).catch(() => null),
-      api(`/api/erp/v1/access/summary`).catch(() => null),
+      api(buildAccessSummaryUrl()).catch(() => null),
       api(`/api/erp/v1/reports/daily`).catch(() => null),
     ]);
 
@@ -1720,7 +1795,8 @@
       state.tokenPolicy = tokenPol.policy || null;
       state.tokenHistory = tokenPol.history || [];
     }
-    if (accessSum) state.accessSummary = accessSum;
+    const isCurrentAccess = accessSeq === accessFetchSeq;
+    if (accessSum && isCurrentAccess) state.accessSummary = accessSum;
     if (dailyRep) state.dailyReports = dailyRep;
 
     if (!state.routeApplied) {
@@ -1735,7 +1811,7 @@
     ingestHistoryReadings(hist.data || []);
     (dash.snapshots || []).forEach((s) => recordDeviceSnapshotSeries(s, []));
 
-    rerenderAllViews();
+    rerenderAllViews({ skipAccessMonitor: !isCurrentAccess });
   }
 
   function buildSearchCatalog() {
@@ -1943,12 +2019,7 @@
       const btn = $("refreshAccessBtn");
       btn.disabled = true;
       try {
-        const acc = await api("/api/erp/v1/access/summary");
-        state.accessSummary = acc;
-        renderAccessMonitor();
-        window.ERPIcons.refresh();
-      } catch (err) {
-        console.error(err);
+        await fetchAccessSummaryPage();
       } finally {
         btn.disabled = false;
       }

@@ -156,6 +156,8 @@ func NewRouterWithOptions(h *Handler, log *slog.Logger, opts RouterSecurityOptio
 	mux.HandleFunc("POST /api/erp/v1/tokens/policy", h.PostTokensPolicy)
 	mux.HandleFunc("POST /api/erp/v1/tokens/rotate", h.PostTokensRotate)
 	mux.HandleFunc("GET /api/erp/v1/access/summary", h.GetAccessSummary)
+	mux.HandleFunc("GET /api/erp/v1/access/devices", h.GetAccessDevices)
+	mux.HandleFunc("GET /api/erp/v1/access/logs", h.GetAccessLogs)
 	mux.HandleFunc("GET /api/erp/v1/reports/daily", h.GetDailyReports)
 	mux.HandleFunc("POST /api/erp/v1/reports/send-now", h.PostDailyReportSendNow)
 

@@ -1709,3 +1709,115 @@ func TestGUT073_Phase2UIControlsMobileCardsAndSessionAuth(t *testing.T) {
 		t.Fatalf("expected 200 for session-authenticated POST /api/erp/v1/tokens/rotate, got %d: %s", authRotRec.Code, authRotRec.Body.String())
 	}
 }
+
+func TestGUT074_AccessMonitorPaginationUIContracts(t *testing.T) {
+	router, _ := setupTestRouter(t)
+
+	// 1. Verify index.html & security headers
+	indexRec := httptest.NewRecorder()
+	router.ServeHTTP(indexRec, httptest.NewRequest(http.MethodGet, "/", nil))
+	if indexRec.Code != http.StatusOK {
+		t.Fatalf("expected 200 for /, got %d", indexRec.Code)
+	}
+	if indexRec.Header().Get("X-Content-Type-Options") != "nosniff" {
+		t.Fatalf("expected X-Content-Type-Options=nosniff, got %q", indexRec.Header().Get("X-Content-Type-Options"))
+	}
+	if indexRec.Header().Get("X-Frame-Options") != "DENY" {
+		t.Fatalf("expected X-Frame-Options=DENY, got %q", indexRec.Header().Get("X-Frame-Options"))
+	}
+	csp := indexRec.Header().Get("Content-Security-Policy")
+	if !strings.Contains(csp, "script-src 'self'") {
+		t.Fatalf("expected strict CSP script-src 'self', got %q", csp)
+	}
+	html := indexRec.Body.String()
+	for _, tok := range []string{
+		`id="accessDevicesBody"`,
+		`id="accessDevicesPagination"`,
+		`id="accessLogsBody"`,
+		`id="accessLogsPagination"`,
+		"table-pagination",
+		"mobile-cards",
+	} {
+		if !strings.Contains(html, tok) {
+			t.Fatalf("index.html missing Access Monitor pagination/layout token %q", tok)
+		}
+	}
+	if strings.Contains(strings.ToLower(html), "onclick=") {
+		t.Fatalf("index.html must not contain inline onclick= attributes (CSP violation)")
+	}
+
+	// 2. Verify /css/app.css rules
+	cssRec := httptest.NewRecorder()
+	router.ServeHTTP(cssRec, httptest.NewRequest(http.MethodGet, "/css/app.css", nil))
+	if cssRec.Code != http.StatusOK {
+		t.Fatalf("expected 200 for /css/app.css, got %d", cssRec.Code)
+	}
+	css := cssRec.Body.String()
+	for _, tok := range []string{".table-pagination", ".page-controls", ".page-btn", ".data-table.mobile-cards"} {
+		if !strings.Contains(css, tok) {
+			t.Fatalf("app.css missing required pagination/mobile-card rule %q", tok)
+		}
+	}
+
+	// 3. Verify /js/app.js pagination contracts & XSS/CSP compliance
+	jsRec := httptest.NewRecorder()
+	router.ServeHTTP(jsRec, httptest.NewRequest(http.MethodGet, "/js/app.js", nil))
+	if jsRec.Code != http.StatusOK {
+		t.Fatalf("expected 200 for /js/app.js, got %d", jsRec.Code)
+	}
+	appJS := jsRec.Body.String()
+
+	if !strings.Contains(appJS, "const PAGE_SIZE = 20;") {
+		t.Fatalf("app.js must preserve const PAGE_SIZE = 20;")
+	}
+	if !strings.Contains(appJS, "const ACCESS_PAGE_SIZE = 10;") {
+		t.Fatalf("app.js must define const ACCESS_PAGE_SIZE = 10;")
+	}
+	if !strings.Contains(appJS, "accessFetchSeq") {
+		t.Fatalf("app.js must guard concurrent Access Monitoring fetches with accessFetchSeq")
+	}
+	if strings.Contains(appJS, "20 records/page") {
+		t.Fatalf("app.js must not hardcode '20 records/page' in renderTablePagination")
+	}
+	if !strings.Contains(appJS, "${pageSize} records/page") {
+		t.Fatalf("app.js renderTablePagination empty state must use ${pageSize} records/page")
+	}
+	if strings.Contains(strings.ToLower(appJS), "onclick=") {
+		t.Fatalf("app.js must not contain inline onclick= attributes (CSP compliance)")
+	}
+
+	// Verify buildAccessSummaryUrl passes all 4 query params
+	buildIdx := strings.Index(appJS, "function buildAccessSummaryUrl()")
+	if buildIdx < 0 {
+		t.Fatal("app.js missing function buildAccessSummaryUrl()")
+	}
+	buildEnd := strings.Index(appJS[buildIdx:], "function renderAccessMonitor")
+	if buildEnd < 0 {
+		t.Fatal("app.js missing function renderAccessMonitor")
+	}
+	buildBlock := appJS[buildIdx : buildIdx+buildEnd]
+	for _, param := range []string{"devices_page=", "devices_page_size=", "logs_page=", "logs_page_size="} {
+		if !strings.Contains(buildBlock, param) {
+			t.Fatalf("buildAccessSummaryUrl missing query parameter %q", param)
+		}
+	}
+
+	// Verify renderAccessMonitor preserves escapeHtml(, data-label=, and wires both pagination containers
+	renderStart := strings.Index(appJS, "function renderAccessMonitor")
+	renderEnd := strings.Index(appJS[renderStart:], "function renderDailyReports")
+	if renderStart < 0 || renderEnd < 0 {
+		t.Fatal("unable to locate renderAccessMonitor block in app.js")
+	}
+	renderBlock := appJS[renderStart : renderStart+renderEnd]
+	for _, tok := range []string{
+		"accessDevicesPagination",
+		"accessLogsPagination",
+		"ACCESS_PAGE_SIZE",
+		"escapeHtml(",
+		"data-label=",
+	} {
+		if !strings.Contains(renderBlock, tok) {
+			t.Fatalf("renderAccessMonitor missing required contract token %q", tok)
+		}
+	}
+}
