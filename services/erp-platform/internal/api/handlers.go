@@ -19,22 +19,32 @@ import (
 )
 
 type Handler struct {
-	svc    *service.ERPService
-	store  *repository.Store
-	hub    *realtime.Hub
-	log    *slog.Logger
-	tokens *security.ResourceTokenCodec
-	auth   *security.AuthManager
+	svc     *service.ERPService
+	store   *repository.Store
+	hub     *realtime.Hub
+	log     *slog.Logger
+	tokens  *security.ResourceTokenCodec
+	auth    *security.AuthManager
+	access  *service.AccessTracker
+	reports *service.DailyReportService
 }
 
 func NewHandler(svc *service.ERPService, store *repository.Store, hub *realtime.Hub, log *slog.Logger) *Handler {
+	tokens := security.NewResourceTokenCodec("")
+	access := service.NewAccessTracker()
+	reports := service.NewDailyReportService(service.EmailReportConfig{
+		RecipientEmail: "phphuc0539@gmail.com",
+		ReportHourVN:   7,
+	}, access, tokens, log)
 	return &Handler{
-		svc:    svc,
-		store:  store,
-		hub:    hub,
-		log:    log,
-		tokens: security.NewResourceTokenCodec(""),
-		auth:   security.NewAuthManager(""),
+		svc:     svc,
+		store:   store,
+		hub:     hub,
+		log:     log,
+		tokens:  tokens,
+		auth:    security.NewAuthManager(""),
+		access:  access,
+		reports: reports,
 	}
 }
 
@@ -47,6 +57,18 @@ func (h *Handler) SetTokenCodec(codec *security.ResourceTokenCodec) {
 func (h *Handler) SetAuthManager(am *security.AuthManager) {
 	if am != nil {
 		h.auth = am
+	}
+}
+
+func (h *Handler) SetAccessTracker(a *service.AccessTracker) {
+	if a != nil {
+		h.access = a
+	}
+}
+
+func (h *Handler) SetDailyReportService(r *service.DailyReportService) {
+	if r != nil {
+		h.reports = r
 	}
 }
 
@@ -347,7 +369,30 @@ func resolveForecastPoint(bundle *domain.ProjectForecastBundle, devices []domain
 	return "", nil, nil, nil, "UTC"
 }
 
-func (h *Handler) GetModulesCatalog(w http.ResponseWriter, _ *http.Request) {
+func tokenShortLabel(token, fallback string) string {
+	t := strings.TrimSpace(token)
+	if len(t) > 16 {
+		return t[:16] + "..."
+	}
+	if t != "" {
+		return t
+	}
+	return fallback
+}
+
+func (h *Handler) GetModulesCatalog(w http.ResponseWriter, r *http.Request) {
+	if rotated, _, ev := h.tokens.CheckAndAutoRotate(time.Now().UTC()); rotated && ev != nil {
+		h.store.AppendAudit(domain.AuditEntry{
+			ID:            "aud-" + generateID()[:12],
+			TimestampUTC:  ev.RotatedAtUTC,
+			Actor:         ev.Actor,
+			Action:        "TOKEN_ROTATED_AUTO_TTL",
+			ResourceType:  "token_policy",
+			ResourceID:    fmt.Sprintf("gen-%d", ev.Generation),
+			CorrelationID: GetCorrelationID(r.Context()),
+			Details:       ev.Reason,
+		})
+	}
 	type deviceCatalogItem struct {
 		Token       string `json:"token"`
 		ProjectID   string `json:"project_id"`
@@ -431,10 +476,24 @@ func (h *Handler) GetModulesCatalog(w http.ResponseWriter, _ *http.Request) {
 
 func (h *Handler) GetDeviceModule(w http.ResponseWriter, r *http.Request) {
 	cid := GetCorrelationID(r.Context())
+	if rotated, _, ev := h.tokens.CheckAndAutoRotate(time.Now().UTC()); rotated && ev != nil {
+		h.store.AppendAudit(domain.AuditEntry{
+			ID:            "aud-" + generateID()[:12],
+			TimestampUTC:  ev.RotatedAtUTC,
+			Actor:         ev.Actor,
+			Action:        "TOKEN_ROTATED_AUTO_TTL",
+			ResourceType:  "token_policy",
+			ResourceID:    fmt.Sprintf("gen-%d", ev.Generation),
+			CorrelationID: cid,
+			Details:       ev.Reason,
+		})
+	}
+	activeGen := h.tokens.GetPolicy().Generation
 	token := strings.TrimPrefix(r.URL.Path, "/api/tbsgagtech/v1/modules/devices/")
 	token = strings.Trim(token, "/")
 	projectID, deviceID, err := h.tokens.DecodeDeviceToken(token)
 	if err != nil {
+		h.access.RecordAccess(r.Context(), r, "API_DATA", r.URL.Path, tokenShortLabel(token, "invalid-device-token"), activeGen, http.StatusBadRequest)
 		WriteProblemJSON(w, http.StatusBadRequest, "INVALID_RESOURCE_TOKEN", err.Error(), cid)
 		return
 	}
@@ -448,6 +507,7 @@ func (h *Handler) GetDeviceModule(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if dev == nil {
+		h.access.RecordAccess(r.Context(), r, "API_DATA", r.URL.Path, deviceID, activeGen, http.StatusNotFound)
 		WriteProblemJSON(w, http.StatusNotFound, "DEVICE_NOT_FOUND", "device not found for resource token", cid)
 		return
 	}
@@ -539,6 +599,8 @@ func (h *Handler) GetDeviceModule(w http.ResponseWriter, r *http.Request) {
 		devMeta = &mCopy
 	}
 
+	h.access.RecordAccess(r.Context(), r, "API_DATA", r.URL.Path, dev.Name, activeGen, http.StatusOK)
+
 	writeJSON(w, http.StatusOK, map[string]any{
 		"namespace":         "tbsgagtech",
 		"token":             token,
@@ -556,16 +618,31 @@ func (h *Handler) GetDeviceModule(w http.ResponseWriter, r *http.Request) {
 
 func (h *Handler) GetForecastModule(w http.ResponseWriter, r *http.Request) {
 	cid := GetCorrelationID(r.Context())
+	if rotated, _, ev := h.tokens.CheckAndAutoRotate(time.Now().UTC()); rotated && ev != nil {
+		h.store.AppendAudit(domain.AuditEntry{
+			ID:            "aud-" + generateID()[:12],
+			TimestampUTC:  ev.RotatedAtUTC,
+			Actor:         ev.Actor,
+			Action:        "TOKEN_ROTATED_AUTO_TTL",
+			ResourceType:  "token_policy",
+			ResourceID:    fmt.Sprintf("gen-%d", ev.Generation),
+			CorrelationID: cid,
+			Details:       ev.Reason,
+		})
+	}
+	activeGen := h.tokens.GetPolicy().Generation
 	token := strings.TrimPrefix(r.URL.Path, "/api/tbsgagtech/v1/modules/forecast/")
 	token = strings.Trim(token, "/")
 	projectID, lat, lon, err := h.tokens.DecodeForecastToken(token)
 	if err != nil {
+		h.access.RecordAccess(r.Context(), r, "API_DATA", r.URL.Path, tokenShortLabel(token, "invalid-forecast-token"), activeGen, http.StatusBadRequest)
 		WriteProblemJSON(w, http.StatusBadRequest, "INVALID_RESOURCE_TOKEN", err.Error(), cid)
 		return
 	}
 
 	bundle := h.store.GetForecast(projectID)
 	if bundle == nil {
+		h.access.RecordAccess(r.Context(), r, "API_DATA", r.URL.Path, projectID, activeGen, http.StatusNotFound)
 		WriteProblemJSON(w, http.StatusNotFound, "FORECAST_NOT_FOUND", "forecast not cached for project", cid)
 		return
 	}
@@ -678,6 +755,8 @@ func (h *Handler) GetForecastModule(w http.ResponseWriter, r *http.Request) {
 		cCopy := steps[idx]
 		currentStep = &cCopy
 	}
+
+	h.access.RecordAccess(r.Context(), r, "API_DATA", r.URL.Path, locName, activeGen, http.StatusOK)
 
 	writeJSON(w, http.StatusOK, map[string]any{
 		"namespace": "tbsgagtech",

@@ -327,6 +327,65 @@ canvas.erp-canvas {
 .token-meta { font-size: 0.8rem; color: var(--muted); margin-bottom: 10px; }
 .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0,0,0,0); }
 
+/* Phase 2 Governance Cards (Token Policy, Access Monitor, Daily Email Preview) */
+.phase2-controls-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  margin: 12px 0 6px;
+  padding: 10px 12px;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  min-width: 0;
+}
+.phase2-controls-row label {
+  font-size: 0.82rem;
+  font-weight: 600;
+  color: var(--text-soft);
+}
+.phase2-controls-row .select-input {
+  min-width: 0;
+}
+.phase2-feedback {
+  min-height: 18px;
+  margin-bottom: 10px;
+  color: var(--text-soft);
+  overflow-wrap: anywhere;
+}
+.phase2-feedback.ok { color: var(--ok); }
+.phase2-feedback.err { color: var(--danger); }
+.phase2-subhead {
+  font-size: 0.84rem;
+  font-weight: 600;
+  color: var(--text-soft);
+  margin: 14px 0 8px;
+}
+.report-preview-wrap {
+  margin-top: 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--surface-2);
+  padding: 8px;
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
+}
+.report-preview-frame {
+  display: block;
+  width: 100%;
+  min-height: 260px;
+  height: 320px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: #ffffff;
+}
+#tab-audit .data-table td[data-label] {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
 /* 3-Step Cascading Workflow: Vendor -> Product -> Live Data */
 .breadcrumb-bar {
   display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
@@ -815,6 +874,24 @@ body.embed-mode .main-area { padding: 12px; }
   .data-table.mobile-cards tbody td[colspan]::before {
     display: none;
   }
+  .data-table.mobile-cards tbody td[data-label] {
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+  .phase2-controls-row {
+    flex-direction: column;
+    align-items: stretch;
+  }
+  .phase2-controls-row .select-input,
+  .phase2-controls-row .btn {
+    width: 100%;
+    min-height: 40px;
+    justify-content: center;
+  }
+  .report-preview-frame {
+    min-height: 260px;
+    height: 280px;
+  }
   .drawer-panel {
     width: 100vw;
     padding: 14px;
@@ -834,6 +911,11 @@ body.embed-mode .main-area { padding: 12px; }
   }
   #securityPostureGrid {
     grid-template-columns: 1fr;
+  }
+  .phase2-controls-row .select-input,
+  .phase2-controls-row .btn {
+    min-height: 44px;
+    width: 100%;
   }
   .metric-box {
     padding: 8px 9px;

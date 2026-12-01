@@ -3,10 +3,12 @@ package repository
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/tanbaocorp/axisstream-erp/internal/domain"
 	"github.com/tanbaocorp/axisstream-erp/internal/security"
@@ -415,4 +417,242 @@ func (m *PostgresMirror) RecordUserLogin(ctx context.Context, email string, succ
 		SET failed_attempts = failed_attempts + 1, updated_at = now()
 		WHERE lower(email) = lower($1)
 	`, strings.TrimSpace(email))
+}
+
+// LoadTokenPolicy reads the active token rotation policy from compliance.token_rotation_policy.
+func (m *PostgresMirror) LoadTokenPolicy(ctx context.Context) (*security.TokenPolicyState, error) {
+	if m == nil || m.pool == nil {
+		return nil, nil
+	}
+	var p security.TokenPolicyState
+	err := m.pool.QueryRow(ctx, `
+		SELECT generation, rotation_salt, ttl_days, auto_rotate_enabled, rotated_at_utc, next_rotation_utc, updated_by
+		FROM compliance.token_rotation_policy
+		WHERE id = 1
+	`).Scan(&p.Generation, &p.RotationSalt, &p.TTLDays, &p.AutoRotateEnabled, &p.RotatedAtUTC, &p.NextRotationUTC, &p.UpdatedBy)
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil, nil
+		}
+		return nil, err
+	}
+	return &p, nil
+}
+
+// SaveTokenPolicy upserts the active token rotation policy into compliance.token_rotation_policy.
+func (m *PostgresMirror) SaveTokenPolicy(ctx context.Context, pol security.TokenPolicyState) error {
+	if m == nil || m.pool == nil {
+		return nil
+	}
+	_, err := m.pool.Exec(ctx, `
+		INSERT INTO compliance.token_rotation_policy (
+			id, generation, rotation_salt, ttl_days, auto_rotate_enabled, rotated_at_utc, next_rotation_utc, updated_by, updated_at
+		)
+		VALUES (1, $1, $2, $3, $4, $5, $6, $7, now())
+		ON CONFLICT (id) DO UPDATE SET
+			generation = EXCLUDED.generation,
+			rotation_salt = EXCLUDED.rotation_salt,
+			ttl_days = EXCLUDED.ttl_days,
+			auto_rotate_enabled = EXCLUDED.auto_rotate_enabled,
+			rotated_at_utc = EXCLUDED.rotated_at_utc,
+			next_rotation_utc = EXCLUDED.next_rotation_utc,
+			updated_by = EXCLUDED.updated_by,
+			updated_at = now()
+	`, pol.Generation, pol.RotationSalt, pol.TTLDays, pol.AutoRotateEnabled, pol.RotatedAtUTC.UTC(), sanitizeTimestampPtr(pol.NextRotationUTC), pol.UpdatedBy)
+	return err
+}
+
+// InsertTokenRotationHistory appends a token rotation event to compliance.token_rotation_history.
+func (m *PostgresMirror) InsertTokenRotationHistory(ctx context.Context, ev security.TokenRotationEvent) error {
+	if m == nil || m.pool == nil {
+		return nil
+	}
+	_, err := m.pool.Exec(ctx, `
+		INSERT INTO compliance.token_rotation_history (id, generation, trigger_type, actor, reason, rotated_at_utc)
+		VALUES ($1, $2, $3, $4, $5, $6)
+		ON CONFLICT (id) DO NOTHING
+	`, ev.ID, ev.Generation, ev.TriggerType, ev.Actor, ev.Reason, ev.RotatedAtUTC.UTC())
+	return err
+}
+
+// ListTokenRotationHistory fetches recent token rotation events ordered newest first.
+func (m *PostgresMirror) ListTokenRotationHistory(ctx context.Context, limit int) ([]security.TokenRotationEvent, error) {
+	if m == nil || m.pool == nil {
+		return nil, nil
+	}
+	if limit <= 0 {
+		limit = 50
+	}
+	rows, err := m.pool.Query(ctx, `
+		SELECT id, generation, trigger_type, actor, reason, rotated_at_utc
+		FROM compliance.token_rotation_history
+		ORDER BY rotated_at_utc DESC
+		LIMIT $1
+	`, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := make([]security.TokenRotationEvent, 0)
+	for rows.Next() {
+		var ev security.TokenRotationEvent
+		if scanErr := rows.Scan(&ev.ID, &ev.Generation, &ev.TriggerType, &ev.Actor, &ev.Reason, &ev.RotatedAtUTC); scanErr == nil {
+			out = append(out, ev)
+		}
+	}
+	return out, rows.Err()
+}
+
+// UpsertAPIAccessDevice inserts or updates a tracked device record in compliance.api_access_devices.
+func (m *PostgresMirror) UpsertAPIAccessDevice(ctx context.Context, dev domain.AccessDeviceRecord) error {
+	if m == nil || m.pool == nil {
+		return nil
+	}
+	_, err := m.pool.Exec(ctx, `
+		INSERT INTO compliance.api_access_devices (
+			device_key, mac_address, mac_source, device_fingerprint, client_ip, user_agent, device_label,
+			access_count, page_hits, api_hits, denied_hits, last_resource, last_resource_type, first_seen_utc, last_seen_utc
+		)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)
+		ON CONFLICT (device_key) DO UPDATE SET
+			mac_address = EXCLUDED.mac_address,
+			mac_source = EXCLUDED.mac_source,
+			device_fingerprint = EXCLUDED.device_fingerprint,
+			client_ip = EXCLUDED.client_ip,
+			user_agent = EXCLUDED.user_agent,
+			device_label = EXCLUDED.device_label,
+			access_count = EXCLUDED.access_count,
+			page_hits = EXCLUDED.page_hits,
+			api_hits = EXCLUDED.api_hits,
+			denied_hits = EXCLUDED.denied_hits,
+			last_resource = EXCLUDED.last_resource,
+			last_resource_type = EXCLUDED.last_resource_type,
+			last_seen_utc = EXCLUDED.last_seen_utc
+	`, dev.DeviceKey, dev.MACAddress, dev.MACSource, dev.DeviceFingerprint, dev.ClientIP, dev.UserAgent, dev.DeviceLabel,
+		dev.AccessCount, dev.PageHits, dev.APIHits, dev.DeniedHits, dev.LastResource, dev.LastResourceType, dev.FirstSeenUTC.UTC(), dev.LastSeenUTC.UTC())
+	return err
+}
+
+// InsertAPIAccessLog appends an API/module access event into compliance.api_access_logs.
+func (m *PostgresMirror) InsertAPIAccessLog(ctx context.Context, rec domain.AccessLogRecord) error {
+	if m == nil || m.pool == nil {
+		return nil
+	}
+	_, err := m.pool.Exec(ctx, `
+		INSERT INTO compliance.api_access_logs (
+			id, device_key, mac_address, mac_source, device_fingerprint, client_ip, device_label,
+			resource_type, resource_path, resource_name, token_generation, http_status, accessed_at_utc
+		)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
+		ON CONFLICT (id) DO NOTHING
+	`, rec.ID, rec.DeviceKey, rec.MACAddress, rec.MACSource, rec.DeviceFingerprint, rec.ClientIP, rec.DeviceLabel,
+		rec.ResourceType, rec.ResourcePath, rec.ResourceName, rec.TokenGeneration, rec.HTTPStatus, rec.AccessedAtUTC.UTC())
+	return err
+}
+
+// ListAPIAccessDevices loads tracked devices ordered by most recent access.
+func (m *PostgresMirror) ListAPIAccessDevices(ctx context.Context, limit int) ([]domain.AccessDeviceRecord, error) {
+	if m == nil || m.pool == nil {
+		return nil, nil
+	}
+	if limit <= 0 {
+		limit = 200
+	}
+	rows, err := m.pool.Query(ctx, `
+		SELECT device_key, mac_address, mac_source, device_fingerprint, client_ip, user_agent, device_label,
+		       access_count, page_hits, api_hits, denied_hits, last_resource, last_resource_type, first_seen_utc, last_seen_utc
+		FROM compliance.api_access_devices
+		ORDER BY last_seen_utc DESC
+		LIMIT $1
+	`, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := make([]domain.AccessDeviceRecord, 0)
+	for rows.Next() {
+		var d domain.AccessDeviceRecord
+		if scanErr := rows.Scan(&d.DeviceKey, &d.MACAddress, &d.MACSource, &d.DeviceFingerprint, &d.ClientIP, &d.UserAgent, &d.DeviceLabel,
+			&d.AccessCount, &d.PageHits, &d.APIHits, &d.DeniedHits, &d.LastResource, &d.LastResourceType, &d.FirstSeenUTC, &d.LastSeenUTC); scanErr == nil {
+			out = append(out, d)
+		}
+	}
+	return out, rows.Err()
+}
+
+// ListAPIAccessLogs loads recent API/module access logs ordered newest first.
+func (m *PostgresMirror) ListAPIAccessLogs(ctx context.Context, limit int) ([]domain.AccessLogRecord, error) {
+	if m == nil || m.pool == nil {
+		return nil, nil
+	}
+	if limit <= 0 {
+		limit = 500
+	}
+	rows, err := m.pool.Query(ctx, `
+		SELECT id, device_key, mac_address, mac_source, device_fingerprint, client_ip, device_label,
+		       resource_type, resource_path, resource_name, token_generation, http_status, accessed_at_utc
+		FROM compliance.api_access_logs
+		ORDER BY accessed_at_utc DESC
+		LIMIT $1
+	`, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := make([]domain.AccessLogRecord, 0)
+	for rows.Next() {
+		var l domain.AccessLogRecord
+		if scanErr := rows.Scan(&l.ID, &l.DeviceKey, &l.MACAddress, &l.MACSource, &l.DeviceFingerprint, &l.ClientIP, &l.DeviceLabel,
+			&l.ResourceType, &l.ResourcePath, &l.ResourceName, &l.TokenGeneration, &l.HTTPStatus, &l.AccessedAtUTC); scanErr == nil {
+			out = append(out, l)
+		}
+	}
+	return out, rows.Err()
+}
+
+// InsertEmailReportLog stores a daily report record in compliance.email_report_logs.
+func (m *PostgresMirror) InsertEmailReportLog(ctx context.Context, rep domain.EmailReportRecord) error {
+	if m == nil || m.pool == nil {
+		return nil
+	}
+	_, err := m.pool.Exec(ctx, `
+		INSERT INTO compliance.email_report_logs (
+			id, recipient_email, report_date_vn, delivery_mode, total_hits, page_hits, api_hits, unique_devices,
+			subject, body_html, error_message, sent_at_utc
+		)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
+		ON CONFLICT (id) DO NOTHING
+	`, rep.ID, rep.RecipientEmail, rep.ReportDateVN, rep.DeliveryMode, rep.TotalHits, rep.PageHits, rep.APIHits, rep.UniqueDevices,
+		rep.Subject, rep.BodyHTML, rep.ErrorMessage, rep.SentAtUTC.UTC())
+	return err
+}
+
+// ListEmailReportLogs retrieves stored daily email report logs ordered newest first.
+func (m *PostgresMirror) ListEmailReportLogs(ctx context.Context, limit int) ([]domain.EmailReportRecord, error) {
+	if m == nil || m.pool == nil {
+		return nil, nil
+	}
+	if limit <= 0 {
+		limit = 60
+	}
+	rows, err := m.pool.Query(ctx, `
+		SELECT id, recipient_email, report_date_vn, delivery_mode, total_hits, page_hits, api_hits, unique_devices,
+		       subject, body_html, error_message, sent_at_utc
+		FROM compliance.email_report_logs
+		ORDER BY sent_at_utc DESC
+		LIMIT $1
+	`, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := make([]domain.EmailReportRecord, 0)
+	for rows.Next() {
+		var r domain.EmailReportRecord
+		if scanErr := rows.Scan(&r.ID, &r.RecipientEmail, &r.ReportDateVN, &r.DeliveryMode, &r.TotalHits, &r.PageHits, &r.APIHits, &r.UniqueDevices,
+			&r.Subject, &r.BodyHTML, &r.ErrorMessage, &r.SentAtUTC); scanErr == nil {
+			out = append(out, r)
+		}
+	}
+	return out, rows.Err()
 }

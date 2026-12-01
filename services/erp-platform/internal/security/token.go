@@ -4,13 +4,18 @@ import (
 	"crypto/aes"
 	"crypto/cipher"
 	"crypto/hmac"
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"math"
+	"strconv"
 	"strings"
+	"sync"
+	"time"
 )
 
 const (
@@ -19,18 +24,46 @@ const (
 )
 
 type resourceTokenPayload struct {
-	Type      string   `json:"t"`
-	ProjectID string   `json:"p"`
-	DeviceID  string   `json:"d,omitempty"`
-	Latitude  *float64 `json:"lat,omitempty"`
-	Longitude *float64 `json:"lon,omitempty"`
-	Version   int      `json:"v"`
+	Type       string   `json:"t"`
+	ProjectID  string   `json:"p"`
+	DeviceID   string   `json:"d,omitempty"`
+	Latitude   *float64 `json:"lat,omitempty"`
+	Longitude  *float64 `json:"lon,omitempty"`
+	Version    int      `json:"v"`
+	Generation int      `json:"g,omitempty"`
+}
+
+// TokenPolicyState represents the active opaque token generation and TTL auto-rotation policy.
+type TokenPolicyState struct {
+	Generation        int        `json:"generation"`
+	RotationSalt      string     `json:"-"`
+	TTLDays           int        `json:"ttl_days"`
+	AutoRotateEnabled bool       `json:"auto_rotate_enabled"`
+	RotatedAtUTC      time.Time  `json:"rotated_at_utc"`
+	NextRotationUTC   *time.Time `json:"next_rotation_utc,omitempty"`
+	UpdatedBy         string     `json:"updated_by"`
+}
+
+// TokenRotationEvent records each generation bump (BOOTSTRAP, MANUAL, or AUTO_TTL).
+type TokenRotationEvent struct {
+	ID           string    `json:"id"`
+	Generation   int       `json:"generation"`
+	TriggerType  string    `json:"trigger_type"`
+	Actor        string    `json:"actor"`
+	Reason       string    `json:"reason"`
+	RotatedAtUTC time.Time `json:"rotated_at_utc"`
 }
 
 // ResourceTokenCodec issues and verifies deterministic AES-256-GCM URL-safe opaque tokens
-// for AxisTech devices (`dev_...`) and forecast points (`fcp_...`), preventing raw IDOR leakage.
+// for AxisTech devices (`dev_...`) and forecast points (`fcp_...`), with generation-based rotation.
 type ResourceTokenCodec struct {
-	key []byte
+	mu          sync.RWMutex
+	masterSeed  string
+	key         []byte
+	policy      TokenPolicyState
+	history     []TokenRotationEvent
+	savePolicy  func(TokenPolicyState) error
+	saveHistory func(TokenRotationEvent) error
 }
 
 // NewResourceTokenCodec derives a 256-bit AES key from passphrase (or a deterministic local dev seed).
@@ -39,16 +72,259 @@ func NewResourceTokenCodec(passphrase string) *ResourceTokenCodec {
 	if seed == "" {
 		seed = "tbsgagtech-local-dev-seed"
 	}
-	sum := sha256.Sum256([]byte("tbsgagtech-token-v1|" + seed))
-	return &ResourceTokenCodec{key: sum[:]}
+	now := time.Now().UTC()
+	next := now.Add(7 * 24 * time.Hour)
+	c := &ResourceTokenCodec{
+		masterSeed: "tbsgagtech-token-v1|" + seed,
+		policy: TokenPolicyState{
+			Generation:        1,
+			RotationSalt:      "",
+			TTLDays:           7,
+			AutoRotateEnabled: true,
+			RotatedAtUTC:      now,
+			NextRotationUTC:   &next,
+			UpdatedBy:         "system",
+		},
+		history: []TokenRotationEvent{
+			{
+				ID:           "rot-gen-1",
+				Generation:   1,
+				TriggerType:  "BOOTSTRAP",
+				Actor:        "system",
+				Reason:       "Initial AES-256-GCM token generation",
+				RotatedAtUTC: now,
+			},
+		},
+	}
+	c.deriveKeyLocked()
+	return c
+}
+
+func (c *ResourceTokenCodec) deriveKeyLocked() {
+	if c.policy.Generation <= 1 && c.policy.RotationSalt == "" {
+		sum := sha256.Sum256([]byte(c.masterSeed))
+		c.key = sum[:]
+		return
+	}
+	material := c.masterSeed + "|gen|" + strconv.Itoa(c.policy.Generation) + "|" + c.policy.RotationSalt
+	sum := sha256.Sum256([]byte(material))
+	c.key = sum[:]
+}
+
+func clonePolicy(p TokenPolicyState) TokenPolicyState {
+	out := p
+	if p.NextRotationUTC != nil {
+		t := p.NextRotationUTC.UTC()
+		out.NextRotationUTC = &t
+	}
+	return out
+}
+
+func computeNextRotation(from time.Time, ttlDays int, autoEnabled bool) *time.Time {
+	if !autoEnabled || ttlDays <= 0 {
+		return nil
+	}
+	base := from.UTC()
+	if base.IsZero() {
+		base = time.Now().UTC()
+	}
+	t := base.Add(time.Duration(ttlDays) * 24 * time.Hour)
+	return &t
+}
+
+func randomRotationSalt() string {
+	buf := make([]byte, 8)
+	if _, err := rand.Read(buf); err != nil {
+		return fmt.Sprintf("%016x", time.Now().UTC().UnixNano())
+	}
+	return hex.EncodeToString(buf)
+}
+
+// SetPersistenceHooks registers optional storage callbacks for policy and rotation history.
+func (c *ResourceTokenCodec) SetPersistenceHooks(savePolicy func(TokenPolicyState) error, saveHistory func(TokenRotationEvent) error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.savePolicy = savePolicy
+	c.saveHistory = saveHistory
+}
+
+// GetPolicy returns a copy of the active token rotation policy.
+func (c *ResourceTokenCodec) GetPolicy() TokenPolicyState {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	return clonePolicy(c.policy)
+}
+
+// ListHistory returns token rotation events ordered newest first.
+func (c *ResourceTokenCodec) ListHistory() []TokenRotationEvent {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	out := make([]TokenRotationEvent, len(c.history))
+	copy(out, c.history)
+	return out
+}
+
+// LoadState hydrates persisted token policy and rotation history and re-derives the active AES key.
+func (c *ResourceTokenCodec) LoadState(state TokenPolicyState, events []TokenRotationEvent) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if state.Generation < 1 {
+		state.Generation = 1
+	}
+	if state.TTLDays < 0 {
+		state.TTLDays = 0
+	}
+	if state.TTLDays > 365 {
+		state.TTLDays = 365
+	}
+	if state.RotatedAtUTC.IsZero() {
+		state.RotatedAtUTC = time.Now().UTC()
+	}
+	if strings.TrimSpace(state.UpdatedBy) == "" {
+		state.UpdatedBy = "system"
+	}
+	c.policy = clonePolicy(state)
+	c.deriveKeyLocked()
+	if len(events) > 0 {
+		c.history = make([]TokenRotationEvent, len(events))
+		copy(c.history, events)
+	}
+}
+
+// UpdatePolicy updates TTL days and auto-rotation setting without rotating the active generation.
+func (c *ResourceTokenCodec) UpdatePolicy(ttlDays int, autoEnabled bool, actor string) TokenPolicyState {
+	c.mu.Lock()
+	if ttlDays < 0 {
+		ttlDays = 0
+	}
+	if ttlDays > 365 {
+		ttlDays = 365
+	}
+	cleanActor := strings.TrimSpace(actor)
+	if cleanActor == "" {
+		cleanActor = "admin"
+	}
+	if c.policy.RotatedAtUTC.IsZero() {
+		c.policy.RotatedAtUTC = time.Now().UTC()
+	}
+	c.policy.TTLDays = ttlDays
+	c.policy.AutoRotateEnabled = autoEnabled
+	c.policy.UpdatedBy = cleanActor
+	c.policy.NextRotationUTC = computeNextRotation(c.policy.RotatedAtUTC, ttlDays, autoEnabled)
+	policyCopy := clonePolicy(c.policy)
+	saveFn := c.savePolicy
+	c.mu.Unlock()
+
+	if saveFn != nil {
+		_ = saveFn(policyCopy)
+	}
+	return policyCopy
+}
+
+func (c *ResourceTokenCodec) rotateLocked(now time.Time, triggerType, actor, reason string) (TokenPolicyState, TokenRotationEvent) {
+	cleanActor := strings.TrimSpace(actor)
+	if cleanActor == "" {
+		cleanActor = "system"
+	}
+	cleanReason := strings.TrimSpace(reason)
+	if cleanReason == "" {
+		cleanReason = "Token key rotation"
+	}
+	salt := randomRotationSalt()
+	c.policy.Generation++
+	c.policy.RotationSalt = salt
+	c.policy.RotatedAtUTC = now.UTC()
+	c.policy.NextRotationUTC = computeNextRotation(c.policy.RotatedAtUTC, c.policy.TTLDays, c.policy.AutoRotateEnabled)
+	c.policy.UpdatedBy = cleanActor
+	c.deriveKeyLocked()
+
+	ev := TokenRotationEvent{
+		ID:           fmt.Sprintf("rot-%d-%s", c.policy.Generation, salt[:6]),
+		Generation:   c.policy.Generation,
+		TriggerType:  triggerType,
+		Actor:        cleanActor,
+		Reason:       cleanReason,
+		RotatedAtUTC: c.policy.RotatedAtUTC,
+	}
+	c.history = append([]TokenRotationEvent{ev}, c.history...)
+	if len(c.history) > 100 {
+		c.history = c.history[:100]
+	}
+	return clonePolicy(c.policy), ev
+}
+
+// RotateManual immediately increments the token generation, invalidating all previously issued tokens.
+func (c *ResourceTokenCodec) RotateManual(actor, reason string) (TokenPolicyState, TokenRotationEvent) {
+	if strings.TrimSpace(reason) == "" {
+		reason = "Manual administrator token reset"
+	}
+	c.mu.Lock()
+	pol, ev := c.rotateLocked(time.Now().UTC(), "MANUAL", actor, reason)
+	savePol := c.savePolicy
+	saveHist := c.saveHistory
+	c.mu.Unlock()
+
+	if savePol != nil {
+		_ = savePol(pol)
+	}
+	if saveHist != nil {
+		_ = saveHist(ev)
+	}
+	return pol, ev
+}
+
+// CheckAndAutoRotate checks if the current TTL window has elapsed and rotates if enabled.
+func (c *ResourceTokenCodec) CheckAndAutoRotate(now time.Time) (bool, TokenPolicyState, *TokenRotationEvent) {
+	nowUTC := now.UTC()
+	c.mu.RLock()
+	due := c.policy.AutoRotateEnabled && c.policy.TTLDays > 0 && c.policy.NextRotationUTC != nil && !nowUTC.Before(*c.policy.NextRotationUTC)
+	polCopy := clonePolicy(c.policy)
+	c.mu.RUnlock()
+	if !due {
+		return false, polCopy, nil
+	}
+
+	c.mu.Lock()
+	if !c.policy.AutoRotateEnabled || c.policy.TTLDays <= 0 || c.policy.NextRotationUTC == nil || nowUTC.Before(*c.policy.NextRotationUTC) {
+		polCopy = clonePolicy(c.policy)
+		c.mu.Unlock()
+		return false, polCopy, nil
+	}
+	reason := fmt.Sprintf("Automatic TTL rotation (%d days elapsed)", c.policy.TTLDays)
+	pol, ev := c.rotateLocked(nowUTC, "AUTO_TTL", "system:ttl-scheduler", reason)
+	savePol := c.savePolicy
+	saveHist := c.saveHistory
+	c.mu.Unlock()
+
+	if savePol != nil {
+		_ = savePol(pol)
+	}
+	if saveHist != nil {
+		_ = saveHist(ev)
+	}
+	evCopy := ev
+	return true, pol, &evCopy
 }
 
 func (c *ResourceTokenCodec) encryptPayload(p resourceTokenPayload) (string, error) {
+	c.mu.RLock()
+	key := make([]byte, len(c.key))
+	copy(key, c.key)
+	gen := c.policy.Generation
+	salt := c.policy.RotationSalt
+	c.mu.RUnlock()
+
+	if gen > 1 || salt != "" {
+		p.Generation = gen
+	} else {
+		p.Generation = 0
+	}
+
 	raw, err := json.Marshal(p)
 	if err != nil {
 		return "", fmt.Errorf("marshal token payload: %w", err)
 	}
-	block, err := aes.NewCipher(c.key)
+	block, err := aes.NewCipher(key)
 	if err != nil {
 		return "", fmt.Errorf("init cipher: %w", err)
 	}
@@ -56,7 +332,7 @@ func (c *ResourceTokenCodec) encryptPayload(p resourceTokenPayload) (string, err
 	if err != nil {
 		return "", fmt.Errorf("init gcm: %w", err)
 	}
-	mac := hmac.New(sha256.New, c.key)
+	mac := hmac.New(sha256.New, key)
 	_, _ = mac.Write(raw)
 	nonce := mac.Sum(nil)[:gcm.NonceSize()]
 	sealed := gcm.Seal(nil, nonce, raw, []byte(p.Type))
@@ -65,11 +341,18 @@ func (c *ResourceTokenCodec) encryptPayload(p resourceTokenPayload) (string, err
 }
 
 func (c *ResourceTokenCodec) decryptPayload(encoded, expectedType string) (*resourceTokenPayload, error) {
+	c.mu.RLock()
+	key := make([]byte, len(c.key))
+	copy(key, c.key)
+	activeGen := c.policy.Generation
+	activeSalt := c.policy.RotationSalt
+	c.mu.RUnlock()
+
 	blob, err := base64.RawURLEncoding.DecodeString(encoded)
 	if err != nil {
 		return nil, errors.New("malformed token encoding")
 	}
-	block, err := aes.NewCipher(c.key)
+	block, err := aes.NewCipher(key)
 	if err != nil {
 		return nil, fmt.Errorf("init cipher: %w", err)
 	}
@@ -83,6 +366,9 @@ func (c *ResourceTokenCodec) decryptPayload(encoded, expectedType string) (*reso
 	}
 	plain, err := gcm.Open(nil, blob[:ns], blob[ns:], []byte(expectedType))
 	if err != nil {
+		if activeGen > 1 || activeSalt != "" {
+			return nil, errors.New("resource token expired or rotated")
+		}
 		return nil, errors.New("resource token authentication failed")
 	}
 	var p resourceTokenPayload
@@ -91,6 +377,13 @@ func (c *ResourceTokenCodec) decryptPayload(encoded, expectedType string) (*reso
 	}
 	if p.Type != expectedType || strings.TrimSpace(p.ProjectID) == "" {
 		return nil, errors.New("invalid resource token claim")
+	}
+	tokGen := p.Generation
+	if tokGen == 0 {
+		tokGen = 1
+	}
+	if tokGen != activeGen {
+		return nil, errors.New("resource token expired or rotated")
 	}
 	return &p, nil
 }

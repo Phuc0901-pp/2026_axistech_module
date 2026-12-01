@@ -420,6 +420,10 @@
               <button type="button" id="copyPageUrlBtn" class="btn btn-ghost btn-sm"><i data-lucide="link"></i><span>Copy Page URL</span></button>
               <button type="button" id="copyEmbedUrlBtn" class="btn btn-ghost btn-sm"><i data-lucide="code-2"></i><span>Copy Embed (?embed=1)</span></button>
             </div>
+            <div class="share-url-group">
+              <span id="apiTokenGenBadge" class="badge badge-info tabular-nums">Gen #1 · TTL 7d</span>
+              <button type="button" id="quickRotateTokenBtn" class="btn btn-ghost btn-sm"><i data-lucide="rotate-cw"></i><span>Reset Token</span></button>
+            </div>
           </div>
         </div>
 
@@ -482,6 +486,124 @@
           </div>
           <div id="securityPostureGrid" class="metric-grid"></div>
         </div>
+
+        <!-- PHASE 2 CARD 1: API TOKEN RESET POLICY & MANUAL ROTATION -->
+        <div class="card">
+          <div class="card-header">
+            <h3><i data-lucide="key-round"></i><span>Quản lý Reset Token API (Thủ công &amp; Định kỳ)</span></h3>
+            <div class="header-actions">
+              <span id="tokenPolicyGenBadge" class="badge badge-info tabular-nums">Gen #1</span>
+              <span id="tokenPolicyAutoBadge" class="badge badge-ok tabular-nums">AUTO 7d</span>
+            </div>
+          </div>
+          <div class="metric-grid">
+            <div class="metric-box">
+              <div class="metric-name">Lần reset gần nhất (UTC+7)</div>
+              <div id="tokenRotatedAtVal" class="metric-val tabular-nums">-</div>
+            </div>
+            <div class="metric-box">
+              <div class="metric-name">Lần reset tự động tiếp theo (UTC+7)</div>
+              <div id="tokenNextRotationVal" class="metric-val tabular-nums">-</div>
+            </div>
+            <div class="metric-box">
+              <div class="metric-name">Người cập nhật gần nhất</div>
+              <div id="tokenUpdatedByVal" class="metric-val">-</div>
+            </div>
+          </div>
+          <div class="phase2-controls-row">
+            <label for="tokenTtlSelect">Chu kỳ tự động reset:</label>
+            <select id="tokenTtlSelect" class="select-input">
+              <option value="1">1 ngày</option>
+              <option value="7" selected>7 ngày (Mặc định)</option>
+              <option value="14">14 ngày</option>
+              <option value="30">1 tháng (30 ngày)</option>
+              <option value="90">3 tháng (90 ngày)</option>
+              <option value="0">Chỉ reset thủ công (Tắt tự động)</option>
+            </select>
+            <button type="button" id="saveTokenPolicyBtn" class="btn btn-ghost"><i data-lucide="save"></i><span>Lưu chu kỳ</span></button>
+            <button type="button" id="rotateTokenNowBtn" class="btn btn-primary"><i data-lucide="rotate-cw"></i><span>Reset Token Ngay</span></button>
+          </div>
+          <div id="tokenActionFeedback" class="kpi-sub phase2-feedback" aria-live="polite"></div>
+          <div class="table-wrap">
+            <table class="data-table compact mobile-cards">
+              <thead>
+                <tr><th>Thời gian (UTC+7)</th><th>Generation</th><th>Loại</th><th>Người thực hiện</th><th>Lý do</th></tr>
+              </thead>
+              <tbody id="tokenHistoryBody"></tbody>
+            </table>
+          </div>
+        </div>
+
+        <!-- PHASE 2 CARD 2: DEVICE & MAC ACCESS MONITOR -->
+        <div class="card">
+          <div class="card-header">
+            <h3><i data-lucide="network"></i><span>Giám sát Thiết bị &amp; Địa chỉ MAC truy cập (API Page / API Data)</span></h3>
+            <div class="header-actions">
+              <span id="accessSummaryBadge" class="badge badge-info tabular-nums">0 lượt</span>
+              <button type="button" id="refreshAccessBtn" class="btn btn-ghost btn-sm"><i data-lucide="refresh-cw"></i><span>Làm mới</span></button>
+            </div>
+          </div>
+          <div class="metric-grid">
+            <div class="metric-box">
+              <div class="metric-name">Tổng lượt truy cập</div>
+              <div id="accessTotalHits" class="metric-val tabular-nums">0</div>
+            </div>
+            <div class="metric-box">
+              <div class="metric-name">Thiết bị duy nhất</div>
+              <div id="accessUniqueDevices" class="metric-val tabular-nums">0</div>
+            </div>
+            <div class="metric-box">
+              <div class="metric-name">Xác định được MAC</div>
+              <div id="accessMacKnown" class="metric-val tabular-nums">0</div>
+            </div>
+            <div class="metric-box">
+              <div class="metric-name">Lượt bị từ chối</div>
+              <div id="accessDeniedHits" class="metric-val tabular-nums">0</div>
+            </div>
+          </div>
+          <h4 class="phase2-subhead">Danh sách thiết bị truy cập</h4>
+          <div class="table-wrap">
+            <table class="data-table compact mobile-cards">
+              <thead>
+                <tr><th>MAC / Vân tay thiết bị</th><th>IP &amp; Thiết bị</th><th>API Page / Data</th><th>Từ chối</th><th>Truy cập gần nhất (UTC+7)</th><th>Tổng lượt</th></tr>
+              </thead>
+              <tbody id="accessDevicesBody"></tbody>
+            </table>
+          </div>
+          <h4 class="phase2-subhead">Lịch sử truy cập gần nhất</h4>
+          <div class="table-wrap">
+            <table class="data-table compact mobile-cards">
+              <thead>
+                <tr><th>Thời gian (UTC+7)</th><th>Loại</th><th>MAC / Device ID</th><th>Client IP</th><th>Tài nguyên</th><th>Trạng thái</th></tr>
+              </thead>
+              <tbody id="accessLogsBody"></tbody>
+            </table>
+          </div>
+        </div>
+
+        <!-- PHASE 2 CARD 3: DAILY EMAIL REPORT 07:00 UTC+7 -->
+        <div class="card">
+          <div class="card-header">
+            <h3><i data-lucide="mail-check"></i><span>Báo cáo Email định kỳ 07:00 sáng (UTC+7) &rarr; phphuc0539@gmail.com</span></h3>
+            <div class="header-actions">
+              <span id="dailyReportModeBadge" class="badge badge-warn">DRY_RUN_PREVIEW</span>
+              <span id="dailyReportScheduleBadge" class="badge badge-info tabular-nums">07:00 UTC+7</span>
+              <button type="button" id="sendDailyReportBtn" class="btn btn-primary btn-sm"><i data-lucide="mail"></i><span>Tạo / Gửi Báo Cáo Thử Ngay</span></button>
+            </div>
+          </div>
+          <div class="table-wrap">
+            <table class="data-table compact mobile-cards">
+              <thead>
+                <tr><th>Thời gian gửi (UTC+7)</th><th>Ngày (VN)</th><th>Chế độ</th><th>Tổng / Page / Data</th><th>Thiết bị</th><th>Trạng thái / Tiêu đề</th></tr>
+              </thead>
+              <tbody id="dailyReportsBody"></tbody>
+            </table>
+          </div>
+          <div class="report-preview-wrap">
+            <iframe id="dailyReportPreviewFrame" class="report-preview-frame" sandbox="" title="Xem trước báo cáo email"></iframe>
+          </div>
+        </div>
+
         <div class="card">
           <div class="card-header"><h3><i data-lucide="shield-check"></i><span>Tamper-Evident SHA-256 Hash-Chained Audit Trail</span></h3></div>
           <div class="table-wrap">

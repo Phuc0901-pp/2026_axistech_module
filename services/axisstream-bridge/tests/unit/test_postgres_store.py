@@ -234,3 +234,42 @@ def test_ut_074_user_auth_migration_zero_plaintext() -> None:
     assert "CREATE TABLE IF NOT EXISTS core.user_sessions" in sql_005
     assert "admin@tanbaocorp.vn" in sql_005
     assert "pbkdf2_sha256$100000$" in sql_005
+
+
+def test_ut_075_phase2_migration_contract() -> None:
+    root = Path(__file__).resolve().parents[4]
+    sql_006 = (root / "db" / "migrations" / "006_phase2_token_access_and_reports.sql").read_text(
+        encoding="utf-8"
+    )
+    for table in (
+        "compliance.token_rotation_policy",
+        "compliance.token_rotation_history",
+        "compliance.api_access_devices",
+        "compliance.api_access_logs",
+        "compliance.email_report_logs",
+    ):
+        assert f"CREATE TABLE IF NOT EXISTS {table}" in sql_006
+    assert "ttl_days" in sql_006
+    assert "DEFAULT 7 CHECK (ttl_days >= 0)" in sql_006
+    assert "ON CONFLICT (id) DO NOTHING" in sql_006
+    for idx_name in (
+        "idx_compliance_rot_hist_ts",
+        "idx_compliance_access_devices_last",
+        "idx_compliance_access_logs_ts",
+        "idx_compliance_email_reports_ts",
+    ):
+        assert f"CREATE INDEX IF NOT EXISTS {idx_name}" in sql_006
+    assert "GRANT SELECT, INSERT, UPDATE ON" in sql_006
+    assert "TO agtech_erp_app" in sql_006
+    assert "timestamptz" in sql_006
+
+    lowered = sql_006.lower()
+    for forbidden in (
+        "password",
+        "smtp_pass",
+        "api_key",
+        "bearer ",
+        "private key",
+        "secret_key",
+    ):
+        assert forbidden not in lowered

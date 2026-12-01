@@ -88,3 +88,35 @@ func TestGUT059_ConfigDatabaseURLAndSecretMasking(t *testing.T) {
 		t.Fatalf("Config.String() leaked assembled Postgres password: %s", pgCfg.String())
 	}
 }
+
+func TestPhase2_ConfigSMTPDefaultsValidationAndMasking(t *testing.T) {
+	t.Setenv("SMTP_HOST", "smtp.gmail.com")
+	t.Setenv("SMTP_PORT", "587")
+	t.Setenv("SMTP_USERNAME", "alerts@tanbaocorp.vn")
+	t.Setenv("SMTP_PASSWORD", "SUPER_SECRET_SMTP_PASS")
+	t.Setenv("SMTP_FROM", "alerts@tanbaocorp.vn")
+	t.Setenv("REPORT_RECIPIENT_EMAIL", "phphuc0539@gmail.com")
+	t.Setenv("REPORT_HOUR_VN", "7")
+	t.Setenv("TOKEN_DEFAULT_TTL_DAYS", "14")
+
+	cfg, err := LoadFromEnv()
+	if err != nil {
+		t.Fatalf("unexpected error loading Phase 2 config: %v", err)
+	}
+	if cfg.SMTPPort != 587 || cfg.ReportHourVN != 7 || cfg.TokenDefaultTTLDays != 14 || cfg.ReportRecipientEmail != "phphuc0539@gmail.com" {
+		t.Fatalf("unexpected Phase 2 config values: %+v", cfg)
+	}
+	if strings.Contains(cfg.String(), "SUPER_SECRET_SMTP_PASS") {
+		t.Fatalf("Config.String() leaked SMTPPassword: %s", cfg.String())
+	}
+
+	t.Setenv("REPORT_HOUR_VN", "24")
+	if _, err := LoadFromEnv(); err == nil {
+		t.Fatal("expected error for REPORT_HOUR_VN=24")
+	}
+	t.Setenv("REPORT_HOUR_VN", "7")
+	t.Setenv("TOKEN_DEFAULT_TTL_DAYS", "366")
+	if _, err := LoadFromEnv(); err == nil {
+		t.Fatal("expected error for TOKEN_DEFAULT_TTL_DAYS=366")
+	}
+}

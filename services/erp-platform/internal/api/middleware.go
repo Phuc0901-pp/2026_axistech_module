@@ -20,9 +20,10 @@ const correlationIDKey ctxKey = "correlation_id"
 
 // RouterSecurityOptions configures rate limiting and optional write API key protection.
 type RouterSecurityOptions struct {
-	RateLimitRPM  int
-	RequireAPIKey bool
-	APIKey        string
+	RateLimitRPM    int
+	RequireAPIKey   bool
+	APIKey          string
+	SessionVerifier func(*http.Request) bool
 }
 
 func GetCorrelationID(ctx context.Context) string {
@@ -134,7 +135,9 @@ func SecurityAndCorrelationMiddleware(log *slog.Logger, next http.Handler, opts 
 			if cfg.RequireAPIKey && r.Method == http.MethodPost && !isAuthEndpoint {
 				provided := strings.TrimSpace(r.Header.Get("X-API-Key"))
 				expected := strings.TrimSpace(cfg.APIKey)
-				if expected == "" || len(provided) != len(expected) || subtle.ConstantTimeCompare([]byte(provided), []byte(expected)) != 1 {
+				apiKeyValid := expected != "" && len(provided) == len(expected) && subtle.ConstantTimeCompare([]byte(provided), []byte(expected)) == 1
+				sessionValid := cfg.SessionVerifier != nil && cfg.SessionVerifier(r)
+				if !apiKeyValid && !sessionValid {
 					WriteProblemJSON(w, http.StatusUnauthorized, "UNAUTHORIZED", "Missing or invalid X-API-Key header for state mutation", cid)
 					return
 				}
