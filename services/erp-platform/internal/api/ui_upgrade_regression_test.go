@@ -183,3 +183,53 @@ func TestGUT077_StaticAssetCacheBustingAndBackwardsCompat(t *testing.T) {
 		t.Fatal("static/js/module-view.js must not contain inline onclick= handlers")
 	}
 }
+
+func TestGUT078_TokenModuleIframeEmbedAllowedWhileAdminDenied(t *testing.T) {
+	router, _ := setupAuthenticatedTestRouter(t)
+
+	// 1. Token-encrypted isolated module pages allow iframe embedding by default (frame-ancestors *) without X-Frame-Options: DENY.
+	for _, modPath := range []string{
+		"/tbsgagtech/v1/modules/devices/dev_demo",
+		"/tbsgagtech/v1/modules/forecast/fcp_demo",
+	} {
+		rec := httptest.NewRecorder()
+		router.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, modPath, nil))
+		if rec.Code != http.StatusOK {
+			t.Fatalf("GET %s expected 200, got %d", modPath, rec.Code)
+		}
+		if xfo := rec.Header().Get("X-Frame-Options"); xfo != "" {
+			t.Fatalf("GET %s should omit X-Frame-Options to permit iframe embed, got %q", modPath, xfo)
+		}
+		csp := rec.Header().Get("Content-Security-Policy")
+		if !strings.Contains(csp, "frame-ancestors *") {
+			t.Fatalf("GET %s expected frame-ancestors * in CSP, got %q", modPath, csp)
+		}
+	}
+
+	// 2. Admin / Login / API routes remain strictly protected with X-Frame-Options: DENY.
+	for _, lockedPath := range []string{
+		"/",
+		"/login",
+		"/tbsgagtech/v1/overview",
+		"/health/live",
+	} {
+		rec := httptest.NewRecorder()
+		router.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, lockedPath, nil))
+		if got := rec.Header().Get("X-Frame-Options"); got != "DENY" {
+			t.Fatalf("GET %s expected X-Frame-Options=DENY, got %q", lockedPath, got)
+		}
+	}
+
+	// 3. Whitelist mode via EMBED_ALLOWED_ORIGINS restricts frame-ancestors to explicit HTTPS origins & ignores CSP injection.
+	t.Setenv("EMBED_ALLOWED_ORIGINS", "https://sonongnhan.vn, https://bad.com;script-src 'unsafe-inline'")
+	rec := httptest.NewRecorder()
+	router.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/tbsgagtech/v1/modules/devices/dev_demo", nil))
+	csp := rec.Header().Get("Content-Security-Policy")
+	want := "frame-ancestors 'self' https://sonongnhan.vn"
+	if !strings.Contains(csp, want) {
+		t.Fatalf("expected restricted %q in CSP, got %q", want, csp)
+	}
+	if strings.Contains(csp, "bad.com") {
+		t.Fatalf("unexpected injected origin in CSP: %q", csp)
+	}
+}

@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"os"
 	"strings"
 	"sync"
 	"time"
@@ -18,12 +19,56 @@ type ctxKey string
 
 const correlationIDKey ctxKey = "correlation_id"
 
-// RouterSecurityOptions configures rate limiting and optional write API key protection.
+// RouterSecurityOptions configures rate limiting, optional write API key protection, and iframe embedding allowlist.
 type RouterSecurityOptions struct {
-	RateLimitRPM    int
-	RequireAPIKey   bool
-	APIKey          string
-	SessionVerifier func(*http.Request) bool
+	RateLimitRPM        int
+	RequireAPIKey       bool
+	APIKey              string
+	SessionVerifier     func(*http.Request) bool
+	EmbedAllowedOrigins string
+}
+
+func isEmbeddableModulePage(method, reqPath string) bool {
+	if method != http.MethodGet && method != http.MethodHead {
+		return false
+	}
+	return strings.HasPrefix(reqPath, "/tbsgagtech/v1/modules/devices/") ||
+		strings.HasPrefix(reqPath, "/tbsgagtech/v1/modules/forecast/")
+}
+
+func resolveFrameAncestors(raw string) string {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" || trimmed == "*" {
+		return "*"
+	}
+	parts := strings.FieldsFunc(trimmed, func(r rune) bool {
+		return r == ',' || r == ' ' || r == '\t'
+	})
+	allowed := []string{"'self'"}
+	seen := map[string]bool{"'self'": true}
+	for _, p := range parts {
+		tok := strings.TrimSpace(p)
+		if tok == "" || strings.ContainsAny(tok, ";\r\n\"") {
+			continue
+		}
+		if tok == "*" {
+			return "*"
+		}
+		if tok == "'none'" {
+			return "'none'"
+		}
+		if !strings.HasPrefix(tok, "https://") && !strings.HasPrefix(tok, "http://") {
+			continue
+		}
+		if !seen[tok] {
+			seen[tok] = true
+			allowed = append(allowed, tok)
+		}
+	}
+	if len(allowed) == 1 {
+		return "*"
+	}
+	return strings.Join(allowed, " ")
 }
 
 func GetCorrelationID(ctx context.Context) string {
@@ -110,13 +155,24 @@ func SecurityAndCorrelationMiddleware(log *slog.Logger, next http.Handler, opts 
 		ctx := context.WithValue(r.Context(), correlationIDKey, cid)
 		r = r.WithContext(ctx)
 
+		embedOrigins := cfg.EmbedAllowedOrigins
+		if embedOrigins == "" {
+			embedOrigins = os.Getenv("EMBED_ALLOWED_ORIGINS")
+		}
+		frameAncestors := resolveFrameAncestors(embedOrigins)
+
 		w.Header().Set("X-Correlation-ID", cid)
 		w.Header().Set("X-Content-Type-Options", "nosniff")
-		w.Header().Set("X-Frame-Options", "DENY")
 		w.Header().Set("Referrer-Policy", "no-referrer")
 		w.Header().Set("Strict-Transport-Security", "max-age=31536000; includeSubDomains")
 		w.Header().Set("Permissions-Policy", "geolocation=(), microphone=(), camera=()")
-		w.Header().Set("Content-Security-Policy", "default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self'; img-src 'self' data: blob: https://mt0.google.com https://mt1.google.com https://mt2.google.com https://mt3.google.com https://*.googleapis.com https://*.gstatic.com; connect-src 'self'; font-src 'self' data:")
+		baseCSP := "default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self'; img-src 'self' data: blob: https://mt0.google.com https://mt1.google.com https://mt2.google.com https://mt3.google.com https://*.googleapis.com https://*.gstatic.com; connect-src 'self'; font-src 'self' data:"
+		if isEmbeddableModulePage(r.Method, r.URL.Path) {
+			w.Header().Set("Content-Security-Policy", baseCSP+"; frame-ancestors "+frameAncestors)
+		} else {
+			w.Header().Set("X-Frame-Options", "DENY")
+			w.Header().Set("Content-Security-Policy", baseCSP)
+		}
 
 		defer func() {
 			if rec := recover(); rec != nil {
