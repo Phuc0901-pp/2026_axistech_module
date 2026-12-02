@@ -185,7 +185,7 @@ func TestGUT077_StaticAssetCacheBustingAndBackwardsCompat(t *testing.T) {
 }
 
 func TestGUT078_TokenModuleIframeEmbedAllowedWhileAdminDenied(t *testing.T) {
-	router, _ := setupAuthenticatedTestRouter(t)
+	router, sessionCookie := setupAuthenticatedTestRouter(t)
 
 	// 1. Token-encrypted isolated module pages allow iframe embedding by default (frame-ancestors *) without X-Frame-Options: DENY.
 	for _, modPath := range []string{
@@ -212,15 +212,33 @@ func TestGUT078_TokenModuleIframeEmbedAllowedWhileAdminDenied(t *testing.T) {
 		"/login",
 		"/tbsgagtech/v1/overview",
 		"/health/live",
+		"/api/erp/v1/telemetry",
 	} {
+		req := httptest.NewRequest(http.MethodGet, lockedPath, nil)
+		req.AddCookie(sessionCookie)
 		rec := httptest.NewRecorder()
-		router.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, lockedPath, nil))
+		router.ServeHTTP(rec, req)
 		if got := rec.Header().Get("X-Frame-Options"); got != "DENY" {
 			t.Fatalf("GET %s expected X-Frame-Options=DENY, got %q", lockedPath, got)
 		}
 	}
 
-	// 3. Whitelist mode via EMBED_ALLOWED_ORIGINS restricts frame-ancestors to explicit HTTPS origins & ignores CSP injection.
+	// Non-GET/HEAD requests on module routes remain denied from framing.
+	postRec := httptest.NewRecorder()
+	router.ServeHTTP(postRec, httptest.NewRequest(http.MethodPost, "/tbsgagtech/v1/modules/devices/dev_demo", nil))
+	if got := postRec.Header().Get("X-Frame-Options"); got != "DENY" {
+		t.Fatalf("POST /modules/devices/ expected X-Frame-Options=DENY, got %q", got)
+	}
+
+	// 3. Explicit 'none' completely locks iframe embedding on module routes.
+	t.Setenv("EMBED_ALLOWED_ORIGINS", "'none'")
+	noneRec := httptest.NewRecorder()
+	router.ServeHTTP(noneRec, httptest.NewRequest(http.MethodGet, "/tbsgagtech/v1/modules/devices/dev_demo", nil))
+	if csp := noneRec.Header().Get("Content-Security-Policy"); !strings.Contains(csp, "frame-ancestors 'none'") {
+		t.Fatalf("expected frame-ancestors 'none' in CSP, got %q", csp)
+	}
+
+	// 4. Whitelist mode via EMBED_ALLOWED_ORIGINS restricts frame-ancestors to explicit HTTPS origins & ignores CSP injection.
 	t.Setenv("EMBED_ALLOWED_ORIGINS", "https://sonongnhan.vn, https://bad.com;script-src 'unsafe-inline'")
 	rec := httptest.NewRecorder()
 	router.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/tbsgagtech/v1/modules/devices/dev_demo", nil))

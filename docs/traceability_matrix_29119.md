@@ -156,3 +156,4 @@
 | REQ-UI-21: Interactive Chart Zoom, Time Range & Min/Avg/Max | ERP-UX-T4 | G-UT-075 | Verify `charts.js` + `charts-interactive.css` zoom/pan/wheel/`1H-7D`/dynamic Min-Avg-Max dashed line & `module-view.js` sync |
 | REQ-UI-22: Lucian Modules #098/#070/#008 Strict CSP & MIT | ERP-UX-T5 | G-UT-076 | Verify Strict CSP (`script-src 'self'`), MIT headers, Light/Dark `--ux-*` tokens, `prefers-reduced-motion`, 0 inline `<script>`/`onclick=` |
 | REQ-OPS-02: Cache Busting & Backwards Compat Regression | ERP-REG-T1 | G-UT-077 | Verify `?v=<sha256>` on all new CSS/JS assets, immutable cache header, `PAGE_SIZE = 20`, `ACCESS_PAGE_SIZE = 10` & `orientationchange` |
+| REQ-SEC-21: Token-Gated Module Iframe Embed & Admin Deny | ERP-SEC-T9 | G-UT-078 | Verify `/tbsgagtech/v1/modules/{devices,forecast}/*` allow configurable `frame-ancestors` (`*`, `'none'`, HTTPS whitelist) while keeping `X-Frame-Options: DENY` on admin/login/API/non-GET routes |

@@ -1,19 +1,19 @@
-# Tổng hợp Chi tiết Toàn bộ Unit Tests (`164` Tests — Go & Python)
+# Tổng hợp Chi tiết Toàn bộ Unit Tests (`165` Tests — Go & Python)
 
-> **Cập nhật lần cuối**: 2026-12-01  
+> **Cập nhật lần cuối**: 2026-12-02  
 > **Tiêu chuẩn áp dụng**: ISO/IEC/IEEE 29119 · ISO/IEC 27001 · OWASP ASVS · WCAG 2.2 AA  
-> **Tổng quy mô kiểm thử đã xác minh**: **`164` tests** (`89` Go `Test*` trên `8` packages + `75` Python `pytest` trên `11` tệp kiểm thử), đồng bộ 100% với [docs/traceability_matrix_29119.md](traceability_matrix_29119.md).
+> **Tổng quy mô kiểm thử đã xác minh**: **`165` tests** (`90` Go `Test*` trên `8` packages + `75` Python `pytest` trên `11` tệp kiểm thử), đồng bộ 100% với [docs/traceability_matrix_29119.md](traceability_matrix_29119.md).
 
 ---
 
 ## 1. Bảng Tổng quan Theo Ngôn ngữ & Package / Module
 
-### 1.1 Golang ISO ERP Platform (`services/erp-platform`) — **89 Tests**
+### 1.1 Golang ISO ERP Platform (`services/erp-platform`) — **90 Tests**
 
 | Package | Số test | Tệp test | Phạm vi kiểm chứng chính |
 |---|---|---|---|
 | `cmd/erp-server` | `0` (`[no test files]`) | — | Entrypoint ghép dependency & chạy server (`go build ./cmd/erp-server`) |
-| `internal/api` | **`50`** | `handlers_test.go`, `phase2_handlers_test.go`, `charts_interactive_test.go`, `lucian_modules_test.go`, `ui_upgrade_regression_test.go` | HTTP REST/SSE, RFC 9457, CSP/HSTS/Headers, Login PBKDF2, Opaque Tokens, Access Monitor 10/page, Đồ thị Tương tác (`Zoom/Range/Min-Avg-Max`), Lucian `#062/#417/#098/#070/#008`, `?v=<sha256>` cache-busting |
+| `internal/api` | **`51`** | `handlers_test.go`, `phase2_handlers_test.go`, `charts_interactive_test.go`, `lucian_modules_test.go`, `ui_upgrade_regression_test.go` | HTTP REST/SSE, RFC 9457, CSP/HSTS/Headers, Iframe `frame-ancestors` theo `EMBED_ALLOWED_ORIGINS`, Login PBKDF2, Opaque Tokens, Access Monitor 10/page, Đồ thị Tương tác (`Zoom/Range/Min-Avg-Max`), Lucian `#062/#417/#098/#070/#008`, `?v=<sha256>` cache-busting |
 | `internal/bridgeclient` | **`6`** | `client_test.go` | HTTP `X-API-Key` & `X-Correlation-ID`, Retry 503, Circuit Breaker, SSE Stream, Forecast & Telemetry History proxy |
 | `internal/config` | **`5`** | `config_test.go` | Nạp & kiểm tra giới hạn env (`ERP_PORT`, `ERP_DATABASE_URL`, `SMTP_*`, `REPORT_HOUR_VN`), che giấu secret trong `Config.String()` |
 | `internal/domain` | `0` (`[no test files]`) | — | Pure structs & invariants |
@@ -22,7 +22,7 @@
 | `internal/repository` | **`6`** | `store_test.go` | Chống trùng telemetry, an toàn đa luồng, giữ trạng thái sự cố, thứ tự audit log, lưu trữ atomic file qua restart |
 | `internal/security` | **`4`** | `token_rotation_test.go`, `security_test.go` | Mã hóa `AES-256-GCM`, chuỗi hash audit `SHA-256`, opaque token `dev_`/`fcp_`, xoay vòng token & thu hồi theo TTL |
 | `internal/service` | **`13`** | `erp_service_test.go`, `phase2_governance_test.go` | Tổng hợp KPI Dashboard, Incident FSM, xuất CSV 17 cột, đồng bộ dự phòng, Hybrid MAC/IP Access Tracker, Email Digest, phân trang `ACCESS_PAGE_SIZE = 10` & chống tràn `math.MaxInt` |
-| **Tổng Go** | **`89`** | — | **8 packages test + `cmd/erp-server` build** |
+| **Tổng Go** | **`90`** | — | **8 packages test + `cmd/erp-server` build** |
 
 ### 1.2 Python AxisStream Bridge (`services/axisstream-bridge`) — **75 Tests**
 
@@ -54,6 +54,8 @@
   - Kiểm tra header **MIT License** nguyên bản (`#098`, `#070`, `#008`), ánh xạ token `--ux-*` cho cả **Dark** & **Light (`[data-theme="light"]`)**, `@media (prefers-reduced-motion: reduce)`, public globals (`ERPKpiRolling`, `ERPToasts`, `ERPCopyButton`), và tuyệt đối không có `<script>` nội tuyến, `onclick=`, `onchange=`, hay `javascript:`.
 - **`TestGUT077_StaticAssetCacheBustingAndBackwardsCompat`** ([ui_upgrade_regression_test.go](file:///d:/Project/2026_SATO/axisstream_erp_platform/services/erp-platform/internal/api/ui_upgrade_regression_test.go)):
   - Kiểm chứng HTML trả về từ `/` và `/module-view.html` mang `X-App-Version == staticBuildVersion`, `Cache-Control: no-store...`, tự động gắn `?v=<sha256>` lên mọi thẻ `<link>`/`<script>` mới, tài nguyên có `?v=` trả về `Cache-Control: public, max-age=31536000, immutable`, và `app.js` giữ nguyên `PAGE_SIZE = 20`, `ACCESS_PAGE_SIZE = 10`, `orientationchange`.
+- **`TestGUT078_TokenModuleIframeEmbedAllowedWhileAdminDenied`** ([ui_upgrade_regression_test.go](file:///d:/Project/2026_SATO/axisstream_erp_platform/services/erp-platform/internal/api/ui_upgrade_regression_test.go#L187-L246)):
+  - Kiểm tra mở nhúng `<iframe>` (`frame-ancestors` linh hoạt `*` / `'none'` / whitelist HTTPS qua `EMBED_ALLOWED_ORIGINS` kèm lọc chống chèn CSP `;`) chỉ cho các route module đã mã hóa token (`GET` `/tbsgagtech/v1/modules/{devices,forecast}/*`), đồng thời vẫn khóa chặt `X-Frame-Options: DENY` cho `/`, `/login`, `/tbsgagtech/v1/overview`, `/health/live`, `/api/erp/v1/telemetry` và `POST`.
 - **`TestDeviceModuleHoursQueryForwardingAndClamp`** ([handlers_test.go](file:///d:/Project/2026_SATO/axisstream_erp_platform/services/erp-platform/internal/api/handlers_test.go#L1825-L1878)):
   - Xác nhận `GetDeviceModule` truyền đúng tham số `?hours=1..720` (`7D`/`All`), mặc định `24` khi bỏ trống và kẹp biên hợp lệ.
 - **`TestGUT057`, `TestGUT058`, `TestGUT062`–`TestGUT069`**: Bảo phủ Sidebar `#417`, Login `#062`, Responsive `1024/768/480px`, chống tràn lưới/canvas mobile, `.mobile-cards`, `UTC+7` (`window.ERPTime`), `ui-guard.js`, và auto-reload khi đổi hash static.
