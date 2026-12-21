@@ -78,6 +78,7 @@
 .erp-chart-btn:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 1px;
+  box-shadow: var(--focus-ring);
 }
 
 .erp-chart-btn.is-active {
@@ -197,19 +198,271 @@
   font-size: 0.68rem;
 }
 
+/* Chart Grid Pager (6 charts/page) */
+.chart-grid-pager {
+  grid-column: 1 / -1;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  padding: 10px 14px;
+  margin-top: 4px;
+  border-radius: var(--radius-sm, 8px);
+  border: 1px solid var(--border);
+  background: var(--surface);
+  box-shadow: var(--shadow-card);
+  color: var(--text-soft);
+  font-size: 0.78rem;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.chart-grid-pager-controls {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  min-width: 0;
+}
+
+.chart-grid-pager .page-btn {
+  appearance: none;
+  -webkit-appearance: none;
+  min-height: 30px;
+  padding: 4px 10px;
+  border-radius: 6px;
+  border: 1px solid var(--border);
+  background: var(--surface-2);
+  color: var(--text-soft);
+  font-family: inherit;
+  font-size: 0.76rem;
+  font-weight: 600;
+  line-height: 1.2;
+  cursor: pointer;
+  transition: background-color 0.14s ease, border-color 0.14s ease, color 0.14s ease;
+}
+
+.chart-grid-pager .page-btn:hover:not(:disabled) {
+  border-color: var(--accent);
+  background: var(--accent-dim);
+  color: var(--text);
+}
+
+.chart-grid-pager .page-btn:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+  box-shadow: var(--focus-ring);
+}
+
+.chart-grid-pager .page-btn.active {
+  border-color: var(--accent);
+  background: var(--accent-dim);
+  color: var(--accent);
+}
+
+.chart-grid-pager .page-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+/* Custom Date Range Picker (UTC+7) */
+.erp-chart-daterange {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px;
+  min-width: 0;
+}
+
+.erp-chart-date {
+  appearance: none;
+  -webkit-appearance: none;
+  min-height: 26px;
+  padding: 2px 7px;
+  border-radius: 6px;
+  border: 1px solid var(--border);
+  background: var(--surface-2);
+  color: var(--text);
+  font-family: inherit;
+  font-size: 0.71rem;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.2;
+  color-scheme: dark;
+}
+
+[data-theme="light"] .erp-chart-date {
+  color-scheme: light;
+}
+
+.erp-chart-date:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+.erp-chart-daterange-sep {
+  color: var(--muted);
+  font-size: 0.72rem;
+  padding: 0 1px;
+}
+
+.erp-chart-date-clear {
+  min-width: 24px;
+  padding: 2px 6px;
+  color: var(--muted);
+}
+
+.erp-chart-btn.is-expand-btn {
+  border-color: var(--border);
+  color: var(--accent);
+}
+
+.erp-chart-btn.is-expand-btn:hover:not(:disabled) {
+  background: var(--accent-dim);
+  border-color: var(--accent);
+  color: var(--text);
+}
+
+/* Segmented tactile range group */
+.erp-chart-ranges {
+  padding: 2px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: var(--surface-2);
+  gap: 2px;
+}
+
+.erp-chart-ranges .erp-chart-btn {
+  min-height: 24px;
+  border-color: transparent;
+  background: transparent;
+  border-radius: 6px;
+}
+
+.erp-chart-ranges .erp-chart-btn.is-active {
+  background: var(--accent-dim);
+  border-color: var(--accent);
+  color: var(--accent);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08);
+}
+
+/* Accessible Expand Lightbox Modal */
+.erp-chart-lightbox {
+  position: fixed;
+  inset: 0;
+  z-index: 90;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 18px;
+  background: rgba(6, 11, 22, 0.76);
+  backdrop-filter: blur(6px);
+  -webkit-backdrop-filter: blur(6px);
+}
+
+.erp-chart-lightbox[hidden] {
+  display: none;
+}
+
+[data-theme="light"] .erp-chart-lightbox {
+  background: rgba(15, 23, 42, 0.48);
+}
+
+.erp-chart-lightbox-dialog {
+  width: min(1120px, 100%);
+  max-height: calc(100vh - 36px);
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 16px 18px;
+  border-radius: var(--radius-lg, 16px);
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text);
+  box-shadow: var(--shadow-lg);
+}
+
+.erp-chart-lightbox-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  min-width: 0;
+}
+
+.erp-chart-lightbox-titles {
+  min-width: 0;
+}
+
+.erp-chart-lightbox-title {
+  margin: 0;
+  font-size: 1.02rem;
+  font-weight: 700;
+  line-height: 1.3;
+  color: var(--text);
+}
+
+.erp-chart-lightbox-sub {
+  margin-top: 2px;
+}
+
+.erp-chart-lightbox-close {
+  appearance: none;
+  -webkit-appearance: none;
+  flex: 0 0 auto;
+  width: 34px;
+  height: 34px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: var(--surface-2);
+  color: var(--text);
+  font-size: 1.25rem;
+  line-height: 1;
+  cursor: pointer;
+  transition: background-color 0.14s ease, border-color 0.14s ease, color 0.14s ease;
+}
+
+.erp-chart-lightbox-close:hover {
+  border-color: var(--accent);
+  background: var(--accent-dim);
+  color: var(--accent);
+}
+
+.erp-chart-lightbox-close:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.erp-chart-lightbox-body {
+  width: 100%;
+  min-width: 0;
+}
+
+.erp-chart-lightbox-canvas {
+  width: 100%;
+  min-height: 280px;
+}
+
 /* Light Theme Refinements */
 [data-theme="light"] .erp-chart-controls,
-[data-theme="light"] .erp-chart-window {
+[data-theme="light"] .erp-chart-window,
+[data-theme="light"] .chart-grid-pager {
   background: var(--surface);
   border-color: var(--border);
 }
 
-[data-theme="light"] .erp-chart-btn {
+[data-theme="light"] .erp-chart-btn,
+[data-theme="light"] .chart-grid-pager .page-btn {
   background: var(--surface-2);
   color: var(--text-soft);
 }
 
-[data-theme="light"] .erp-chart-btn.is-active {
+[data-theme="light"] .erp-chart-btn.is-active,
+[data-theme="light"] .chart-grid-pager .page-btn.active {
   background: var(--accent-dim);
   color: var(--accent);
   border-color: var(--accent);
@@ -221,7 +474,9 @@
 
 /* Reduced Motion */
 @media (prefers-reduced-motion: reduce) {
-  .erp-chart-btn {
+  .erp-chart-btn,
+  .chart-grid-pager .page-btn,
+  .erp-chart-lightbox-close {
     transition: none;
   }
 }
@@ -239,6 +494,21 @@
     font-size: 0.69rem;
   }
 
+  .erp-chart-date {
+    min-height: 28px;
+    max-width: 132px;
+    font-size: 0.68rem;
+  }
+
+  .erp-chart-lightbox {
+    padding: 10px;
+  }
+
+  .erp-chart-lightbox-dialog {
+    padding: 12px;
+    max-height: calc(100vh - 20px);
+  }
+
   .erp-chart-stats {
     width: 100%;
     justify-content: flex-start;
@@ -253,5 +523,17 @@
     margin-left: 0;
     width: 100%;
     justify-content: space-between;
+  }
+
+  .chart-grid-pager {
+    padding: 8px 10px;
+    font-size: 0.74rem;
+    justify-content: center;
+    text-align: center;
+  }
+
+  .chart-grid-pager-controls {
+    justify-content: center;
+    width: 100%;
   }
 }

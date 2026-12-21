@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
-  <title>Module Axistech — Isolated ISO View</title>
+  <title>Module Axistech — Standalone Device View</title>
   <link rel="icon" type="image/png" href="/img/logo.png" />
   <link rel="apple-touch-icon" href="/img/logo.png" />
   <link rel="stylesheet" href="/vendor/leaflet.min.css" />
@@ -12,6 +12,8 @@
   <link rel="stylesheet" href="/css/charts-interactive.css" />
   <link rel="stylesheet" href="/css/toasts-u070.css" />
   <link rel="stylesheet" href="/css/copy-u008.css" />
+  <link rel="stylesheet" href="/css/theme-u447.css" />
+  <link rel="stylesheet" href="/css/guided-tour.css" />
 </head>
 <body>
   <div class="standalone-shell">
@@ -30,21 +32,78 @@
       </div>
 
       <div class="header-actions">
-        <span id="standaloneLiveBadge" class="status-pill live">
-          <i data-lucide="radio"></i><span>LIVE AUTO-SYNC</span>
-        </span>
-        <span id="standaloneUpdatedAt" class="badge badge-info tabular-nums">--:--:-- UTC+7</span>
-        <button id="standaloneThemeBtn" type="button" class="btn btn-ghost btn-sm" title="Toggle Theme">
-          <i data-lucide="sun-moon"></i><span>Theme</span>
-        </button>
+        <div class="standalone-actions-status">
+          <span id="standaloneLiveBadge" class="status-pill live">
+            <i data-lucide="radio"></i><span>LIVE AUTO-SYNC</span>
+          </span>
+          <span id="standaloneUpdatedAt" class="badge badge-info tabular-nums">--:--:-- UTC+7</span>
+          <span id="standaloneUserBadge" class="badge badge-ok" hidden>
+            <i data-lucide="user-check"></i><span id="standaloneUserName"></span>
+          </span>
+          <button id="standaloneThemeBtn" type="button" class="btn btn-ghost btn-sm" title="Toggle Theme">
+            <i data-lucide="sun-moon"></i><span>Theme</span>
+          </button>
+        </div>
+        <div class="standalone-actions-tools">
+          <button id="standaloneThresholdBtn" type="button" class="btn btn-ghost btn-sm" title="Cài đặt ngưỡng cảnh báo email">
+            <i data-lucide="bell-ring"></i><span>Ngưỡng email</span>
+          </button>
+          <button id="standaloneOpenAuthBtn" type="button" class="btn btn-primary btn-sm" hidden title="Đăng nhập / Đăng ký">
+            <i data-lucide="log-in"></i><span>Đăng nhập</span>
+          </button>
+          <button id="standaloneChangePwBtn" type="button" class="btn btn-ghost btn-sm" hidden title="Đổi mật khẩu">
+            <i data-lucide="key-round"></i><span>Đổi mật khẩu</span>
+          </button>
+          <button id="standaloneLogoutBtn" type="button" class="btn btn-ghost btn-sm" hidden title="Đăng xuất">
+            <i data-lucide="log-out"></i><span>Đăng xuất</span>
+          </button>
+          <button id="standaloneTourBtn" type="button" class="btn btn-ghost btn-sm" title="Hướng dẫn sử dụng">
+            <i data-lucide="compass"></i><span>Hướng dẫn</span>
+          </button>
+        </div>
       </div>
     </header>
 
     <div id="standaloneError" class="error-banner" style="display:none;"></div>
 
-    <div class="card">
-      <div id="standaloneMetricPills" class="metric-pills"></div>
-    </div>
+    <div id="standaloneWorkspace" class="standalone-workspace">
+      <aside id="compositeSidebar" class="composite-sidebar" aria-label="Danh mục API tổng hợp" hidden>
+        <button type="button" id="compositeMenuToggleBtn" class="composite-menu-toggle" aria-expanded="false" aria-controls="compositeSidebarBody">
+          <span class="composite-menu-toggle-left">
+            <i data-lucide="menu" style="width:16px;height:16px;color:var(--accent);flex-shrink:0;"></i>
+            <span id="compositeMenuSummary" class="composite-menu-summary">Danh mục API tổng hợp</span>
+          </span>
+          <span class="composite-menu-toggle-right">
+            <span id="compositeMenuCount" class="badge badge-info tabular-nums">0</span>
+            <i data-lucide="chevron-down" class="composite-menu-chevron" style="width:16px;height:16px;"></i>
+          </span>
+        </button>
+        <div id="compositeSidebarBody" class="composite-sidebar-body">
+          <div class="composite-sidebar-title">
+            <i data-lucide="layers" style="width:16px;height:16px;color:var(--accent);"></i>
+            <strong id="compositeSidebarHeading">API Tổng hợp</strong>
+          </div>
+          <div class="composite-sidebar-group">
+            <div class="composite-sidebar-group-head">
+              <span><i data-lucide="hard-drive" style="width:13px;height:13px;"></i> Thiết bị</span>
+              <span id="compositeDevicesCount" class="badge badge-info tabular-nums">0</span>
+            </div>
+            <nav id="compositeSidebarDevices" class="composite-sidebar-list"></nav>
+          </div>
+          <div class="composite-sidebar-group">
+            <div class="composite-sidebar-group-head">
+              <span><i data-lucide="cloud-sun-rain" style="width:13px;height:13px;"></i> Dự báo thời tiết</span>
+              <span id="compositeForecastsCount" class="badge badge-info tabular-nums">0</span>
+            </div>
+            <nav id="compositeSidebarForecasts" class="composite-sidebar-list"></nav>
+          </div>
+        </div>
+      </aside>
+
+      <div class="standalone-main">
+        <div class="card">
+          <div id="standaloneMetricPills" class="metric-pills"></div>
+        </div>
 
     <div class="card">
       <div class="map-toolbar">
@@ -63,7 +122,7 @@
       <div id="standaloneMap" class="map-canvas standalone-map"></div>
       <div class="map-footer">
         <span id="standaloneCoords" class="mono">GPS: Hover satellite map</span>
-        <span id="standaloneGeoSummary" class="mono">WGS84 Verified</span>
+        <span id="standaloneGeoSummary" class="mono">WGS84 Coordinates</span>
       </div>
     </div>
 
@@ -74,6 +133,12 @@
       </div>
       <div class="api-module-pair-grid">
         <div>
+          <div class="table-date-search">
+            <label class="table-date-label" for="standaloneDateSearch">Tìm theo ngày:</label>
+            <input type="date" id="standaloneDateSearch" class="erp-chart-date" aria-label="Tìm dữ liệu theo ngày" />
+            <button type="button" id="standaloneDateClearBtn" class="erp-chart-btn erp-chart-date-clear" aria-label="Xóa lọc ngày" title="Xóa lọc ngày" hidden>&times;</button>
+            <span id="standaloneDateHint" class="table-date-hint"></span>
+          </div>
           <div class="table-wrap">
             <table class="data-table compact tabular-nums mobile-cards">
               <thead id="standaloneTableHead"></thead>
@@ -94,6 +159,157 @@
         </div>
       </div>
     </div>
+
+    <div id="compositeCompareCard" class="card" hidden>
+      <div class="card-header">
+        <h3><i data-lucide="git-compare-arrows"></i><span>So sánh Chênh lệch Dữ liệu (Thiết bị &harr; Dự báo)</span></h3>
+        <span id="compositeCompareCount" class="badge badge-info tabular-nums">0 cặp</span>
+      </div>
+      <div class="compare-builder-bar">
+        <div class="compare-pick-group">
+          <label for="compareSourceA" class="table-date-label">Nguồn A</label>
+          <select id="compareSourceA" class="select-input"></select>
+          <select id="compareMetricA" class="select-input"></select>
+        </div>
+        <span class="compare-vs-badge">VS</span>
+        <div class="compare-pick-group">
+          <label for="compareSourceB" class="table-date-label">Nguồn B</label>
+          <select id="compareSourceB" class="select-input"></select>
+          <select id="compareMetricB" class="select-input"></select>
+        </div>
+        <button type="button" id="addComparePairBtn" class="btn btn-primary btn-sm">
+          <i data-lucide="plus"></i><span>Thêm cặp</span>
+        </button>
+        <button type="button" id="saveComparePairsBtn" class="btn btn-ghost btn-sm">
+          <i data-lucide="save"></i><span>Lưu cặp so sánh</span>
+        </button>
+      </div>
+      <div class="table-wrap">
+        <table class="data-table compact tabular-nums mobile-cards">
+          <thead>
+            <tr>
+              <th>Nguồn A &amp; Thông số</th>
+              <th>Giá trị A</th>
+              <th>Nguồn B &amp; Thông số</th>
+              <th>Giá trị B</th>
+              <th>Chênh lệch</th>
+              <th>Sai lệch (%)</th>
+              <th id="compareDeleteColHead">Xóa</th>
+            </tr>
+          </thead>
+          <tbody id="compositeCompareTableBody"></tbody>
+        </table>
+      </div>
+      <div id="compositeComparePagination" class="table-pagination"></div>
+    </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- MANDATORY PER-API-PAGE LOGIN / REGISTER GATE (Phương án B) -->
+  <div id="moduleAuthGate" class="mod-auth-gate" role="dialog" aria-modal="true" aria-label="Đăng nhập hoặc đăng ký API Page">
+    <div class="mod-auth-card">
+      <div class="mod-auth-brand">
+        <div style="display:flex;align-items:center;gap:10px;min-width:0;">
+          <i data-lucide="shield-check" style="width:24px;height:24px;color:var(--accent);flex:0 0 auto;"></i>
+          <div>
+            <strong>Xác thực truy cập API Page</strong>
+            <div id="modAuthPageLabel" class="kpi-sub">Vui lòng đăng nhập hoặc đăng ký tài khoản (kích hoạt email 24 giờ)</div>
+          </div>
+        </div>
+        <button type="button" id="modAuthCloseBtn" class="mod-auth-close" aria-label="Đóng cửa sổ" title="Đóng">&times;</button>
+      </div>
+      <div class="mod-auth-tabs" role="tablist">
+        <button type="button" class="btn btn-primary btn-sm" id="modAuthTabLogin" data-auth-tab="login">Đăng nhập</button>
+        <button type="button" class="btn btn-ghost btn-sm" id="modAuthTabRegister" data-auth-tab="register">Đăng ký (Email 24h)</button>
+      </div>
+      <form id="modLoginForm" class="mod-auth-form">
+        <label>Email
+          <input type="email" id="modLoginEmail" class="text-input" required placeholder="user@example.com" autocomplete="email" />
+        </label>
+        <label>Mật khẩu
+          <input type="password" id="modLoginPassword" class="text-input" required placeholder="••••••••" autocomplete="current-password" />
+        </label>
+        <button type="submit" class="btn btn-primary"><i data-lucide="log-in"></i><span>Đăng nhập API Page</span></button>
+      </form>
+      <form id="modRegisterForm" class="mod-auth-form" hidden>
+        <label>Họ và tên
+          <input type="text" id="modRegName" class="text-input" required placeholder="Nguyễn Văn A" />
+        </label>
+        <label>Email
+          <input type="email" id="modRegEmail" class="text-input" required placeholder="user@example.com" autocomplete="email" />
+        </label>
+        <label>Mật khẩu (tối thiểu 8 ký tự)
+          <input type="password" id="modRegPassword" class="text-input" required minlength="8" placeholder="••••••••" autocomplete="new-password" />
+        </label>
+        <button type="submit" class="btn btn-primary"><i data-lucide="mail-check"></i><span>Đăng ký &amp; Gửi email kích hoạt (24h)</span></button>
+      </form>
+      <form id="modChangePwForm" class="mod-auth-form" hidden>
+        <div class="kpi-sub">Bạn có thể đổi sang mật khẩu mới của riêng mình ở lần đăng nhập đầu tiên, hoặc giữ nguyên mật khẩu hiện tại.</div>
+        <label>Mật khẩu hiện tại
+          <input type="password" id="modChgCurrentPw" class="text-input" required placeholder="••••••••" autocomplete="current-password" />
+        </label>
+        <label>Mật khẩu mới (tối thiểu 8 ký tự)
+          <input type="password" id="modChgNewPw" class="text-input" required minlength="8" placeholder="••••••••" autocomplete="new-password" />
+        </label>
+        <label>Xác nhận mật khẩu mới
+          <input type="password" id="modChgConfirmPw" class="text-input" required minlength="8" placeholder="••••••••" autocomplete="new-password" />
+        </label>
+        <button type="submit" class="btn btn-primary"><i data-lucide="key-round"></i><span>Cập nhật mật khẩu mới</span></button>
+        <button type="button" id="modChgSkipBtn" class="btn btn-ghost">Giữ mật khẩu hiện tại (Bỏ qua)</button>
+      </form>
+      <div id="modAuthMessage" class="mod-auth-msg" aria-live="polite"></div>
+      <div id="modAuthPreviewBox" class="mod-auth-preview" hidden>
+        <span>Môi trường demo chưa bật SMTP — nhấn để kích hoạt: </span>
+        <a id="modAuthPreviewLink" href="#" target="_blank" rel="noopener">Kích hoạt tài khoản (24h)</a>
+      </div>
+    </div>
+  </div>
+
+  <!-- STANDALONE THRESHOLD ALERT MODAL -->
+  <div id="standaloneThresholdModal" class="modal-backdrop" role="dialog" aria-modal="true" aria-label="Cài đặt ngưỡng cảnh báo email">
+    <div class="modal-card modal-card-wide">
+      <div class="card-header">
+        <h3><i data-lucide="bell-ring"></i><span>Cài đặt ngưỡng cảnh báo Email</span></h3>
+        <button type="button" id="closeStandaloneThresholdBtn" class="btn btn-ghost btn-sm"><i data-lucide="x"></i></button>
+      </div>
+      <form id="standaloneThresholdForm" class="threshold-form">
+        <div class="threshold-grid">
+          <label>Nguồn API (Thiết bị / Dự báo)
+            <select id="stThresholdSource" class="select-input"></select>
+          </label>
+          <label>Thông số
+            <select id="stThresholdMetric" class="select-input"></select>
+          </label>
+          <label>Điều kiện
+            <select id="stThresholdCondition" class="select-input">
+              <option value="in_range">Nằm trong khoảng [Min, Max]</option>
+              <option value="out_of_range">Nằm ngoài khoảng [Min, Max]</option>
+            </select>
+          </label>
+          <label>Ngưỡng dưới (Min)
+            <input type="number" step="any" id="stThresholdMin" class="text-input" placeholder="VD: 20" />
+          </label>
+          <label>Ngưỡng trên (Max)
+            <input type="number" step="any" id="stThresholdMax" class="text-input" placeholder="VD: 35" />
+          </label>
+          <label>Email nhận cảnh báo
+            <input type="email" id="stThresholdEmail" class="text-input" required placeholder="user@example.com" />
+          </label>
+          <label>Chống lặp (phút)
+            <input type="number" min="1" id="stThresholdCooldown" class="text-input" value="30" />
+          </label>
+        </div>
+        <div id="stThresholdFeedback" class="kpi-sub" style="margin-top:6px;"></div>
+        <button type="submit" class="btn btn-primary btn-sm" style="margin-top:8px;"><i data-lucide="plus"></i><span>Lưu ngưỡng cảnh báo</span></button>
+      </form>
+      <div class="table-wrap" style="margin-top:12px;">
+        <table class="data-table compact">
+          <thead><tr><th>Nguồn API</th><th>Thông số</th><th>Ngưỡng</th><th>Email</th><th>Lần gửi</th><th>Xóa</th></tr></thead>
+          <tbody id="stThresholdRulesBody"></tbody>
+        </table>
+      </div>
+    </div>
   </div>
 
   <script src="/vendor/leaflet.min.js"></script>
@@ -104,6 +320,8 @@
   <script src="/js/ui-guard.js"></script>
   <script src="/js/toasts-u070.js"></script>
   <script src="/js/copy-u008.js"></script>
+  <script src="/js/theme-u447.js"></script>
+  <script src="/js/guided-tour.js"></script>
   <script src="/js/module-view.js"></script>
 </body>
 </html>

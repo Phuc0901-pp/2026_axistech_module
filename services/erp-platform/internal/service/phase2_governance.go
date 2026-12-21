@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"html"
 	"log/slog"
+	"mime"
 	"net"
 	"net/http"
 	"net/smtp"
@@ -556,6 +557,86 @@ func (t *AccessTracker) StatsSince(cutoff time.Time) (total, pageHits, apiHits, 
 	return total, pageHits, apiHits, denied, uniqueDevs, topDevices
 }
 
+// ListIPAccessSummary aggregates total hits, page/data/denied breakdown, and latest access time per client IP.
+func (t *AccessTracker) ListIPAccessSummary(page, pageSize int) (rows []domain.IPAccessSummaryRow, totalHits int64, uniqueIPs int, meta PaginationMeta) {
+	if page < 1 {
+		page = 1
+	}
+	if pageSize < 1 {
+		pageSize = 5
+	}
+	if pageSize > maxAccessPageSize {
+		pageSize = maxAccessPageSize
+	}
+	if t == nil {
+		return []domain.IPAccessSummaryRow{}, 0, 0, PaginationMeta{Page: page, PageSize: pageSize, TotalCount: 0, TotalPages: 1}
+	}
+	t.mu.RLock()
+	defer t.mu.RUnlock()
+
+	byIP := make(map[string]*domain.IPAccessSummaryRow)
+	for _, d := range t.devices {
+		ip := strings.TrimSpace(d.ClientIP)
+		if ip == "" {
+			ip = "unknown"
+		}
+		totalHits += d.AccessCount
+		row, ok := byIP[ip]
+		if !ok {
+			row = &domain.IPAccessSummaryRow{
+				ClientIP:        ip,
+				DeviceLabel:     d.DeviceLabel,
+				LastResource:    d.LastResource,
+				LastAccessedUTC: d.LastSeenUTC,
+			}
+			byIP[ip] = row
+		}
+		row.TotalHits += d.AccessCount
+		row.PageHits += d.PageHits
+		row.APIHits += d.APIHits
+		row.DeniedHits += d.DeniedHits
+		if d.LastSeenUTC.After(row.LastAccessedUTC) {
+			row.LastAccessedUTC = d.LastSeenUTC
+			if d.LastResource != "" {
+				row.LastResource = d.LastResource
+			}
+			if d.DeviceLabel != "" {
+				row.DeviceLabel = d.DeviceLabel
+			}
+		}
+	}
+
+	all := make([]domain.IPAccessSummaryRow, 0, len(byIP))
+	for _, r := range byIP {
+		all = append(all, *r)
+	}
+	sort.Slice(all, func(i, j int) bool {
+		return all[i].LastAccessedUTC.After(all[j].LastAccessedUTC)
+	})
+	uniqueIPs = len(all)
+	totalPages := (uniqueIPs + pageSize - 1) / pageSize
+	if totalPages < 1 {
+		totalPages = 1
+	}
+	if page > totalPages {
+		page = totalPages
+	}
+	start := (page - 1) * pageSize
+	if start > uniqueIPs {
+		start = uniqueIPs
+	}
+	end := start + pageSize
+	if end > uniqueIPs {
+		end = uniqueIPs
+	}
+	return all[start:end], totalHits, uniqueIPs, PaginationMeta{
+		Page:       page,
+		PageSize:   pageSize,
+		TotalCount: uniqueIPs,
+		TotalPages: totalPages,
+	}
+}
+
 // EmailReportConfig configures SMTP delivery and the daily Vietnam-timezone schedule.
 type EmailReportConfig struct {
 	RecipientEmail string
@@ -656,8 +737,16 @@ func (s *DailyReportService) LoadReports(reports []EmailReportRecord) {
 		copied = copied[:s.maxReports]
 	}
 	s.reports = copied
-	if len(copied) > 0 {
-		s.lastScheduledDateVN = copied[0].ReportDateVN
+	vnLoc := time.FixedZone("Asia/Ho_Chi_Minh", 7*3600)
+	for _, rep := range copied {
+		if strings.Contains(rep.BodyHTML, "<strong>scheduler-07h-vn</strong>") {
+			if !rep.SentAtUTC.IsZero() {
+				s.lastScheduledDateVN = rep.SentAtUTC.In(vnLoc).Format("2006-01-02")
+			} else {
+				s.lastScheduledDateVN = rep.ReportDateVN
+			}
+			break
+		}
 	}
 }
 
@@ -892,12 +981,15 @@ func sendSMTPStartTLS(cfg EmailReportConfig, subject, bodyHTML string) error {
 	}
 	defer func() { _ = client.Close() }()
 
+	hasAuth := strings.TrimSpace(cfg.SMTPUsername) != "" && cfg.SMTPPassword != ""
 	if ok, _ := client.Extension("STARTTLS"); ok {
 		if err := client.StartTLS(&tls.Config{ServerName: host, MinVersion: tls.VersionTLS12}); err != nil {
 			return fmt.Errorf("smtp starttls: %w", err)
 		}
+	} else if hasAuth {
+		return fmt.Errorf("smtp server does not support STARTTLS; refusing plaintext auth")
 	}
-	if strings.TrimSpace(cfg.SMTPUsername) != "" && cfg.SMTPPassword != "" {
+	if hasAuth {
 		auth := smtp.PlainAuth("", cfg.SMTPUsername, cfg.SMTPPassword, host)
 		if err := client.Auth(auth); err != nil {
 			return fmt.Errorf("smtp auth: %w", err)
@@ -913,10 +1005,14 @@ func sendSMTPStartTLS(cfg EmailReportConfig, subject, bodyHTML string) error {
 	if err != nil {
 		return fmt.Errorf("smtp data: %w", err)
 	}
+	encodedSubject := mime.BEncoding.Encode("utf-8", sanitizeEmailHeader(subject))
+	msgID := fmt.Sprintf("<axistech-%d@%s>", time.Now().UnixNano(), host)
 	msg := strings.Join([]string{
-		"From: " + fromAddr,
+		fmt.Sprintf(`From: "AxisTech ERP" <%s>`, fromAddr),
 		"To: " + toAddr,
-		"Subject: " + sanitizeEmailHeader(subject),
+		"Date: " + time.Now().UTC().Format(time.RFC1123Z),
+		"Message-ID: " + msgID,
+		"Subject: " + encodedSubject,
 		"MIME-Version: 1.0",
 		`Content-Type: text/html; charset="UTF-8"`,
 		"",
@@ -930,4 +1026,33 @@ func sendSMTPStartTLS(cfg EmailReportConfig, subject, bodyHTML string) error {
 		return fmt.Errorf("smtp close data: %w", err)
 	}
 	return client.Quit()
+}
+
+// SendTransactionalEmail dispatches an alert or activation email via STARTTLS SMTP (or dry-run preview if SMTP is not configured).
+func (s *DailyReportService) SendTransactionalEmail(recipient, subject, bodyHTML string) (string, error) {
+	if s == nil {
+		return "DRY_RUN_PREVIEW", nil
+	}
+	to := sanitizeEmailHeader(recipient)
+	if to == "" || !strings.Contains(to, "@") {
+		return "", fmt.Errorf("invalid recipient email")
+	}
+	if s.Mode() != "SMTP_ACTIVE" {
+		if s.log != nil {
+			s.log.Info("Transactional email dry-run preview", "recipient", to, "subject", subject)
+		}
+		return "DRY_RUN_PREVIEW", nil
+	}
+	cfg := s.cfg
+	cfg.RecipientEmail = to
+	if err := sendSMTPStartTLS(cfg, subject, bodyHTML); err != nil {
+		if s.log != nil {
+			s.log.Warn("Transactional SMTP delivery failed", "recipient", to, "subject", subject, "error", err.Error())
+		}
+		return "SMTP_FAILED", err
+	}
+	if s.log != nil {
+		s.log.Info("Transactional SMTP email sent", "recipient", to, "subject", subject)
+	}
+	return "SMTP_SENT", nil
 }

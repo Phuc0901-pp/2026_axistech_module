@@ -27,8 +27,11 @@ type persistedSnapshot struct {
 	WeatherRows    map[string][]domain.WeatherExchangeRow  `json:"weather_rows"`
 	Forecasts      map[string]*domain.ProjectForecastBundle `json:"forecasts"`
 	Incidents      map[string]domain.Incident              `json:"incidents"`
-	AuditLog       []domain.AuditEntry                   `json:"audit_log"`
-	SyncStatus     domain.SyncStatus                     `json:"sync_status"`
+	AuditLog        []domain.AuditEntry           `json:"audit_log"`
+	SyncStatus      domain.SyncStatus             `json:"sync_status"`
+	SavedComposites []domain.SavedCompositeModule `json:"saved_composites,omitempty"`
+	AlertThresholds []domain.ModuleAlertThreshold `json:"alert_thresholds,omitempty"`
+	ModuleUsers     []domain.ModuleUserAccount    `json:"module_users,omitempty"`
 }
 
 // Store is a thread-safe in-memory ERP state store with optional atomic JSON persistence.
@@ -51,8 +54,11 @@ type Store struct {
 	weatherRows    map[string][]domain.WeatherExchangeRow
 	forecasts      map[string]*domain.ProjectForecastBundle
 	incidents      map[string]domain.Incident
-	auditLog       []domain.AuditEntry
-	syncStatus     domain.SyncStatus
+	auditLog        []domain.AuditEntry
+	syncStatus      domain.SyncStatus
+	savedComposites []domain.SavedCompositeModule
+	alertThresholds []domain.ModuleAlertThreshold
+	moduleUsers     []domain.ModuleUserAccount
 }
 
 func NewStore(filePath string) (*Store, error) {
@@ -170,6 +176,15 @@ func (s *Store) applySnapshotLocked(snap persistedSnapshot) {
 	}
 	s.auditLog = snap.AuditLog
 	s.syncStatus = snap.SyncStatus
+	if snap.SavedComposites != nil {
+		s.savedComposites = snap.SavedComposites
+	}
+	if snap.AlertThresholds != nil {
+		s.alertThresholds = snap.AlertThresholds
+	}
+	if snap.ModuleUsers != nil {
+		s.moduleUsers = snap.ModuleUsers
+	}
 }
 
 // AttachPostgres binds a PostgreSQL 16 mirror and hydrates empty in-memory state from Postgres if available.
@@ -205,8 +220,11 @@ func (s *Store) snapshotLocked() persistedSnapshot {
 		WeatherRows:    s.weatherRows,
 		Forecasts:      s.forecasts,
 		Incidents:      s.incidents,
-		AuditLog:       s.auditLog,
-		SyncStatus:     s.syncStatus,
+		AuditLog:        s.auditLog,
+		SyncStatus:      s.syncStatus,
+		SavedComposites: s.savedComposites,
+		AlertThresholds: s.alertThresholds,
+		ModuleUsers:     s.moduleUsers,
 	}
 }
 
@@ -498,4 +516,210 @@ func (s *Store) GetSyncStatus() domain.SyncStatus {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	return s.syncStatus
+}
+
+// Saved Composite Modules CRUD
+func (s *Store) UpsertSavedComposite(item domain.SavedCompositeModule) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for i := range s.savedComposites {
+		if s.savedComposites[i].ID == item.ID || (item.Token != "" && s.savedComposites[i].Token == item.Token) {
+			s.savedComposites[i] = item
+			_ = s.persistLocked()
+			return
+		}
+	}
+	s.savedComposites = append([]domain.SavedCompositeModule{item}, s.savedComposites...)
+	if len(s.savedComposites) > 200 {
+		s.savedComposites = s.savedComposites[:200]
+	}
+	_ = s.persistLocked()
+}
+
+func (s *Store) ListSavedComposites() []domain.SavedCompositeModule {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	out := make([]domain.SavedCompositeModule, len(s.savedComposites))
+	copy(out, s.savedComposites)
+	return out
+}
+
+func (s *Store) GetSavedCompositeByToken(token string) (domain.SavedCompositeModule, bool) {
+	if token == "" {
+		return domain.SavedCompositeModule{}, false
+	}
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	for _, c := range s.savedComposites {
+		if c.Token == token {
+			return c, true
+		}
+	}
+	return domain.SavedCompositeModule{}, false
+}
+
+func (s *Store) UpdateSavedCompositeComparePairs(token string, pairs []domain.CompositeComparePair) (domain.SavedCompositeModule, bool) {
+	if token == "" {
+		return domain.SavedCompositeModule{}, false
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for i := range s.savedComposites {
+		if s.savedComposites[i].Token == token {
+			copied := make([]domain.CompositeComparePair, len(pairs))
+			copy(copied, pairs)
+			s.savedComposites[i].ComparePairs = copied
+			s.savedComposites[i].UpdatedAtUTC = time.Now().UTC()
+			_ = s.persistLocked()
+			return s.savedComposites[i], true
+		}
+	}
+	return domain.SavedCompositeModule{}, false
+}
+
+func (s *Store) DeleteSavedComposite(id string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for i := range s.savedComposites {
+		if s.savedComposites[i].ID == id {
+			s.savedComposites = append(s.savedComposites[:i], s.savedComposites[i+1:]...)
+			_ = s.persistLocked()
+			return true
+		}
+	}
+	return false
+}
+
+// Module Alert Thresholds CRUD
+func (s *Store) UpsertAlertThreshold(rule domain.ModuleAlertThreshold) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for i := range s.alertThresholds {
+		if s.alertThresholds[i].ID == rule.ID {
+			s.alertThresholds[i] = rule
+			_ = s.persistLocked()
+			return
+		}
+	}
+	s.alertThresholds = append([]domain.ModuleAlertThreshold{rule}, s.alertThresholds...)
+	if len(s.alertThresholds) > 500 {
+		s.alertThresholds = s.alertThresholds[:500]
+	}
+	_ = s.persistLocked()
+}
+
+func (s *Store) ListAlertThresholds(moduleToken string) []domain.ModuleAlertThreshold {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	out := make([]domain.ModuleAlertThreshold, 0, len(s.alertThresholds))
+	for _, r := range s.alertThresholds {
+		if moduleToken != "" && r.ModuleToken != moduleToken {
+			continue
+		}
+		out = append(out, r)
+	}
+	return out
+}
+
+func (s *Store) DeleteAlertThreshold(id string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for i := range s.alertThresholds {
+		if s.alertThresholds[i].ID == id {
+			s.alertThresholds = append(s.alertThresholds[:i], s.alertThresholds[i+1:]...)
+			_ = s.persistLocked()
+			return true
+		}
+	}
+	return false
+}
+
+func (s *Store) MarkThresholdTriggered(id string, at time.Time) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for i := range s.alertThresholds {
+		if s.alertThresholds[i].ID == id {
+			ts := at.UTC()
+			s.alertThresholds[i].LastTriggeredUTC = &ts
+			s.alertThresholds[i].TriggerCount++
+			s.alertThresholds[i].UpdatedAtUTC = ts
+			_ = s.persistLocked()
+			return
+		}
+	}
+}
+
+// Per-API-Page Module Users CRUD
+func (s *Store) UpsertModuleUser(u domain.ModuleUserAccount) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for i := range s.moduleUsers {
+		if s.moduleUsers[i].ID == u.ID {
+			s.moduleUsers[i] = u
+			_ = s.persistLocked()
+			return
+		}
+	}
+	s.moduleUsers = append([]domain.ModuleUserAccount{u}, s.moduleUsers...)
+	if len(s.moduleUsers) > 1000 {
+		s.moduleUsers = s.moduleUsers[:1000]
+	}
+	_ = s.persistLocked()
+}
+
+func (s *Store) GetModuleUserByID(id string) (domain.ModuleUserAccount, bool) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	for _, u := range s.moduleUsers {
+		if u.ID == id {
+			return u, true
+		}
+	}
+	return domain.ModuleUserAccount{}, false
+}
+
+func (s *Store) GetModuleUserByModuleAndEmail(moduleToken, email string) (domain.ModuleUserAccount, bool) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	for _, u := range s.moduleUsers {
+		if u.ModuleToken == moduleToken && u.Email == email {
+			return u, true
+		}
+	}
+	return domain.ModuleUserAccount{}, false
+}
+
+func (s *Store) GetModuleUserByActivationHash(hash string) (domain.ModuleUserAccount, bool) {
+	if hash == "" {
+		return domain.ModuleUserAccount{}, false
+	}
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	for _, u := range s.moduleUsers {
+		if u.ActivationTokenHash == hash {
+			return u, true
+		}
+	}
+	return domain.ModuleUserAccount{}, false
+}
+
+func (s *Store) ListModuleUsers() []domain.ModuleUserAccount {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	out := make([]domain.ModuleUserAccount, len(s.moduleUsers))
+	copy(out, s.moduleUsers)
+	return out
+}
+
+func (s *Store) DeleteModuleUser(id string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for i := range s.moduleUsers {
+		if s.moduleUsers[i].ID == id {
+			s.moduleUsers = append(s.moduleUsers[:i], s.moduleUsers[i+1:]...)
+			_ = s.persistLocked()
+			return true
+		}
+	}
+	return false
 }

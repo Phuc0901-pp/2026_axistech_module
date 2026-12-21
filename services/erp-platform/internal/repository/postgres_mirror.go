@@ -30,6 +30,8 @@ func NewPostgresMirror(ctx context.Context, dsn string) (*PostgresMirror, error)
 	cfg.MaxConns = 12
 	cfg.MinConns = 1
 	cfg.MaxConnIdleTime = 5 * time.Minute
+	cfg.MaxConnLifetime = 30 * time.Minute
+	cfg.HealthCheckPeriod = 1 * time.Minute
 
 	pool, err := pgxpool.NewWithConfig(ctx, cfg)
 	if err != nil {
@@ -39,7 +41,99 @@ func NewPostgresMirror(ctx context.Context, dsn string) (*PostgresMirror, error)
 		pool.Close()
 		return nil, fmt.Errorf("ping postgres: %w", err)
 	}
-	return &PostgresMirror{pool: pool}, nil
+	m := &PostgresMirror{pool: pool}
+	if err := m.ensureGovernanceTables(ctx); err != nil {
+		pool.Close()
+		return nil, fmt.Errorf("ensure governance tables: %w", err)
+	}
+	return m, nil
+}
+
+func (m *PostgresMirror) ensureGovernanceTables(ctx context.Context) error {
+	if m == nil || m.pool == nil {
+		return nil
+	}
+	ddl := `
+CREATE TABLE IF NOT EXISTS ops.saved_composite_modules (
+    id              TEXT PRIMARY KEY,
+    title           TEXT NOT NULL,
+    token           TEXT NOT NULL UNIQUE,
+    device_tokens   JSONB NOT NULL DEFAULT '[]'::jsonb,
+    forecast_tokens JSONB NOT NULL DEFAULT '[]'::jsonb,
+    device_count    INTEGER NOT NULL DEFAULT 0,
+    forecast_count  INTEGER NOT NULL DEFAULT 0,
+    compare_pairs   JSONB NOT NULL DEFAULT '[]'::jsonb,
+    api_url         TEXT NOT NULL,
+    ui_url          TEXT NOT NULL,
+    embed_url       TEXT NOT NULL,
+    created_by      TEXT NOT NULL DEFAULT 'admin',
+    created_at_utc  TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_at_utc  TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+ALTER TABLE ops.saved_composite_modules
+    ADD COLUMN IF NOT EXISTS compare_pairs JSONB NOT NULL DEFAULT '[]'::jsonb;
+CREATE INDEX IF NOT EXISTS idx_saved_composites_created_at
+    ON ops.saved_composite_modules (created_at_utc DESC);
+
+CREATE TABLE IF NOT EXISTS ops.module_alert_thresholds (
+    id                  TEXT PRIMARY KEY,
+    module_token        TEXT NOT NULL,
+    module_kind         TEXT NOT NULL CHECK (module_kind IN ('devices', 'forecast', 'composite')),
+    module_label        TEXT NOT NULL DEFAULT '',
+    metric              TEXT NOT NULL,
+    min_value           DOUBLE PRECISION,
+    max_value           DOUBLE PRECISION,
+    condition           TEXT NOT NULL CHECK (condition IN ('in_range', 'out_of_range')),
+    notify_email        TEXT NOT NULL,
+    cooldown_min        INTEGER NOT NULL DEFAULT 30 CHECK (cooldown_min >= 1),
+    enabled             BOOLEAN NOT NULL DEFAULT TRUE,
+    last_triggered_utc  TIMESTAMPTZ,
+    trigger_count       INTEGER NOT NULL DEFAULT 0,
+    created_at_utc      TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_at_utc      TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS idx_module_thresholds_token_enabled
+    ON ops.module_alert_thresholds (module_token, enabled);
+
+CREATE TABLE IF NOT EXISTS ops.module_users (
+    id                         TEXT PRIMARY KEY,
+    module_token               TEXT NOT NULL,
+    module_kind                TEXT NOT NULL CHECK (module_kind IN ('devices', 'forecast', 'composite')),
+    module_label               TEXT NOT NULL DEFAULT '',
+    email                      TEXT NOT NULL,
+    full_name                  TEXT NOT NULL DEFAULT '',
+    password_hash              TEXT NOT NULL,
+    must_change_password       BOOLEAN NOT NULL DEFAULT TRUE,
+    status                     TEXT NOT NULL CHECK (status IN ('PENDING_ACTIVATION', 'ACTIVE', 'LOCKED', 'EXPIRED')),
+    activation_token_hash      TEXT NOT NULL DEFAULT '',
+    activation_expires_at_utc  TIMESTAMPTZ NOT NULL,
+    activated_at_utc           TIMESTAMPTZ,
+    last_login_at_utc          TIMESTAMPTZ,
+    last_activity_at_utc       TIMESTAMPTZ,
+    created_at_utc             TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    UNIQUE (module_token, email)
+);
+ALTER TABLE ops.module_users
+    ADD COLUMN IF NOT EXISTS must_change_password BOOLEAN NOT NULL DEFAULT TRUE;
+CREATE INDEX IF NOT EXISTS idx_module_users_status_created
+    ON ops.module_users (status, created_at_utc DESC);
+CREATE INDEX IF NOT EXISTS idx_module_users_activation_hash
+    ON ops.module_users (activation_token_hash)
+    WHERE activation_token_hash <> '';
+`
+	_, err := m.pool.Exec(ctx, ddl)
+	return err
+}
+
+func marshalJSONArray[T any](items []T) []byte {
+	if items == nil {
+		return []byte("[]")
+	}
+	raw, err := json.Marshal(items)
+	if err != nil {
+		return []byte("[]")
+	}
+	return raw
 }
 
 func (m *PostgresMirror) Close() {
@@ -210,6 +304,62 @@ func (m *PostgresMirror) LoadSnapshot(ctx context.Context) (persistedSnapshot, e
 			}
 		}
 	}
+
+	cmpRows, err := m.pool.Query(ctx, `
+		SELECT id, title, token, device_tokens, forecast_tokens, device_count, forecast_count,
+		       COALESCE(compare_pairs, '[]'::jsonb), api_url, ui_url, embed_url, created_by, created_at_utc, updated_at_utc
+		FROM ops.saved_composite_modules
+		ORDER BY created_at_utc DESC
+	`)
+	if err == nil {
+		defer cmpRows.Close()
+		for cmpRows.Next() {
+			var c domain.SavedCompositeModule
+			var devRaw, fcRaw, pairRaw []byte
+			if scanErr := cmpRows.Scan(&c.ID, &c.Title, &c.Token, &devRaw, &fcRaw, &c.DeviceCount, &c.ForecastCount,
+				&pairRaw, &c.APIURL, &c.UIURL, &c.EmbedURL, &c.CreatedBy, &c.CreatedAtUTC, &c.UpdatedAtUTC); scanErr == nil {
+				_ = json.Unmarshal(devRaw, &c.DeviceTokens)
+				_ = json.Unmarshal(fcRaw, &c.ForecastTokens)
+				_ = json.Unmarshal(pairRaw, &c.ComparePairs)
+				snap.SavedComposites = append(snap.SavedComposites, c)
+			}
+		}
+	}
+
+	thrRows, err := m.pool.Query(ctx, `
+		SELECT id, module_token, module_kind, module_label, metric, min_value, max_value, condition,
+		       notify_email, cooldown_min, enabled, last_triggered_utc, trigger_count, created_at_utc, updated_at_utc
+		FROM ops.module_alert_thresholds
+		ORDER BY created_at_utc DESC
+	`)
+	if err == nil {
+		defer thrRows.Close()
+		for thrRows.Next() {
+			var t domain.ModuleAlertThreshold
+			if scanErr := thrRows.Scan(&t.ID, &t.ModuleToken, &t.ModuleKind, &t.ModuleLabel, &t.Metric, &t.MinValue, &t.MaxValue,
+				&t.Condition, &t.NotifyEmail, &t.CooldownMin, &t.Enabled, &t.LastTriggeredUTC, &t.TriggerCount, &t.CreatedAtUTC, &t.UpdatedAtUTC); scanErr == nil {
+				snap.AlertThresholds = append(snap.AlertThresholds, t)
+			}
+		}
+	}
+
+	usrRows, err := m.pool.Query(ctx, `
+		SELECT id, module_token, module_kind, module_label, email, full_name, password_hash, must_change_password,
+		       status, activation_token_hash, activation_expires_at_utc, activated_at_utc, last_login_at_utc, last_activity_at_utc, created_at_utc
+		FROM ops.module_users
+		ORDER BY created_at_utc DESC
+	`)
+	if err == nil {
+		defer usrRows.Close()
+		for usrRows.Next() {
+			var u domain.ModuleUserAccount
+			if scanErr := usrRows.Scan(&u.ID, &u.ModuleToken, &u.ModuleKind, &u.ModuleLabel, &u.Email, &u.FullName,
+				&u.PasswordHash, &u.MustChangePassword, &u.Status, &u.ActivationTokenHash, &u.ActivationExpiresAtUTC,
+				&u.ActivatedAtUTC, &u.LastLoginAtUTC, &u.LastActivityAtUTC, &u.CreatedAtUTC); scanErr == nil {
+				snap.ModuleUsers = append(snap.ModuleUsers, u)
+			}
+		}
+	}
 	return snap, nil
 }
 
@@ -375,6 +525,123 @@ func (m *PostgresMirror) SyncSnapshot(ctx context.Context, snap persistedSnapsho
 			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
 			ON CONFLICT (event_id) DO NOTHING
 		`, e.ID, e.TimestampUTC.UTC(), e.Actor, e.Action, e.ResourceType, e.ResourceID, e.CorrelationID, prevH[:64], entryH[:64], e.Details); err != nil {
+			return err
+		}
+	}
+
+	// Migration 008 governance tables: upsert current records and prune deleted IDs atomically.
+	cmpIDs := make([]string, 0, len(snap.SavedComposites))
+	for _, c := range snap.SavedComposites {
+		cmpIDs = append(cmpIDs, c.ID)
+		if _, err := tx.Exec(ctx, `
+			INSERT INTO ops.saved_composite_modules (
+				id, title, token, device_tokens, forecast_tokens, device_count, forecast_count,
+				compare_pairs, api_url, ui_url, embed_url, created_by, created_at_utc, updated_at_utc
+			)
+			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)
+			ON CONFLICT (id) DO UPDATE SET
+				title = EXCLUDED.title,
+				token = EXCLUDED.token,
+				device_tokens = EXCLUDED.device_tokens,
+				forecast_tokens = EXCLUDED.forecast_tokens,
+				device_count = EXCLUDED.device_count,
+				forecast_count = EXCLUDED.forecast_count,
+				compare_pairs = EXCLUDED.compare_pairs,
+				api_url = EXCLUDED.api_url,
+				ui_url = EXCLUDED.ui_url,
+				embed_url = EXCLUDED.embed_url,
+				created_by = EXCLUDED.created_by,
+				updated_at_utc = EXCLUDED.updated_at_utc
+		`, c.ID, c.Title, c.Token, marshalJSONArray(c.DeviceTokens), marshalJSONArray(c.ForecastTokens),
+			c.DeviceCount, c.ForecastCount, marshalJSONArray(c.ComparePairs), c.APIURL, c.UIURL, c.EmbedURL,
+			c.CreatedBy, c.CreatedAtUTC.UTC(), c.UpdatedAtUTC.UTC()); err != nil {
+			return err
+		}
+	}
+	if len(cmpIDs) == 0 {
+		if _, err := tx.Exec(ctx, `DELETE FROM ops.saved_composite_modules`); err != nil {
+			return err
+		}
+	} else {
+		if _, err := tx.Exec(ctx, `DELETE FROM ops.saved_composite_modules WHERE NOT (id = ANY($1))`, cmpIDs); err != nil {
+			return err
+		}
+	}
+
+	thrIDs := make([]string, 0, len(snap.AlertThresholds))
+	for _, t := range snap.AlertThresholds {
+		thrIDs = append(thrIDs, t.ID)
+		if _, err := tx.Exec(ctx, `
+			INSERT INTO ops.module_alert_thresholds (
+				id, module_token, module_kind, module_label, metric, min_value, max_value, condition,
+				notify_email, cooldown_min, enabled, last_triggered_utc, trigger_count, created_at_utc, updated_at_utc
+			)
+			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)
+			ON CONFLICT (id) DO UPDATE SET
+				module_token = EXCLUDED.module_token,
+				module_kind = EXCLUDED.module_kind,
+				module_label = EXCLUDED.module_label,
+				metric = EXCLUDED.metric,
+				min_value = EXCLUDED.min_value,
+				max_value = EXCLUDED.max_value,
+				condition = EXCLUDED.condition,
+				notify_email = EXCLUDED.notify_email,
+				cooldown_min = EXCLUDED.cooldown_min,
+				enabled = EXCLUDED.enabled,
+				last_triggered_utc = EXCLUDED.last_triggered_utc,
+				trigger_count = EXCLUDED.trigger_count,
+				updated_at_utc = EXCLUDED.updated_at_utc
+		`, t.ID, t.ModuleToken, t.ModuleKind, t.ModuleLabel, t.Metric, t.MinValue, t.MaxValue, t.Condition,
+			t.NotifyEmail, t.CooldownMin, t.Enabled, sanitizeTimestampPtr(t.LastTriggeredUTC), t.TriggerCount,
+			t.CreatedAtUTC.UTC(), t.UpdatedAtUTC.UTC()); err != nil {
+			return err
+		}
+	}
+	if len(thrIDs) == 0 {
+		if _, err := tx.Exec(ctx, `DELETE FROM ops.module_alert_thresholds`); err != nil {
+			return err
+		}
+	} else {
+		if _, err := tx.Exec(ctx, `DELETE FROM ops.module_alert_thresholds WHERE NOT (id = ANY($1))`, thrIDs); err != nil {
+			return err
+		}
+	}
+
+	usrIDs := make([]string, 0, len(snap.ModuleUsers))
+	for _, u := range snap.ModuleUsers {
+		usrIDs = append(usrIDs, u.ID)
+		if _, err := tx.Exec(ctx, `
+			INSERT INTO ops.module_users (
+				id, module_token, module_kind, module_label, email, full_name, password_hash, must_change_password,
+				status, activation_token_hash, activation_expires_at_utc, activated_at_utc, last_login_at_utc, last_activity_at_utc, created_at_utc
+			)
+			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)
+			ON CONFLICT (id) DO UPDATE SET
+				module_token = EXCLUDED.module_token,
+				module_kind = EXCLUDED.module_kind,
+				module_label = EXCLUDED.module_label,
+				email = EXCLUDED.email,
+				full_name = EXCLUDED.full_name,
+				password_hash = EXCLUDED.password_hash,
+				must_change_password = EXCLUDED.must_change_password,
+				status = EXCLUDED.status,
+				activation_token_hash = EXCLUDED.activation_token_hash,
+				activation_expires_at_utc = EXCLUDED.activation_expires_at_utc,
+				activated_at_utc = EXCLUDED.activated_at_utc,
+				last_login_at_utc = EXCLUDED.last_login_at_utc,
+				last_activity_at_utc = EXCLUDED.last_activity_at_utc
+		`, u.ID, u.ModuleToken, u.ModuleKind, u.ModuleLabel, u.Email, u.FullName, u.PasswordHash, u.MustChangePassword,
+			u.Status, u.ActivationTokenHash, u.ActivationExpiresAtUTC.UTC(), sanitizeTimestampPtr(u.ActivatedAtUTC),
+			sanitizeTimestampPtr(u.LastLoginAtUTC), sanitizeTimestampPtr(u.LastActivityAtUTC), u.CreatedAtUTC.UTC()); err != nil {
+			return err
+		}
+	}
+	if len(usrIDs) == 0 {
+		if _, err := tx.Exec(ctx, `DELETE FROM ops.module_users`); err != nil {
+			return err
+		}
+	} else {
+		if _, err := tx.Exec(ctx, `DELETE FROM ops.module_users WHERE NOT (id = ANY($1))`, usrIDs); err != nil {
 			return err
 		}
 	}

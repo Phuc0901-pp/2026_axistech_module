@@ -3,12 +3,17 @@ package api
 import (
 	"encoding/json"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 
 	"github.com/tanbaocorp/axisstream-erp/internal/domain"
 	"github.com/tanbaocorp/axisstream-erp/internal/security"
 )
+
+func isHTTPSRequest(r *http.Request) bool {
+	return r.TLS != nil || strings.EqualFold(strings.TrimSpace(r.Header.Get("X-Forwarded-Proto")), "https")
+}
 
 type loginRequest struct {
 	Email    string `json:"email"`
@@ -21,8 +26,31 @@ func (h *Handler) PostAuthLogin(w http.ResponseWriter, r *http.Request) {
 		WriteProblemJSON(w, http.StatusBadRequest, "INVALID_JSON", "Invalid login payload", GetCorrelationID(r.Context()))
 		return
 	}
-	user, triesLeft, ok := h.auth.Authenticate(r.Context(), req.Email, req.Password)
 	cid := GetCorrelationID(r.Context())
+	if rem, locked := h.auth.IsLocked(req.Email); locked {
+		retrySec := int(rem.Round(time.Second) / time.Second)
+		if retrySec < 1 {
+			retrySec = 1
+		}
+		w.Header().Set("Retry-After", strconv.Itoa(retrySec))
+		h.store.AppendAudit(domain.AuditEntry{
+			ID:            "aud-" + generateID()[:12],
+			TimestampUTC:  time.Now().UTC(),
+			Actor:         strings.TrimSpace(req.Email),
+			Action:        "AUTH_LOGIN_LOCKED",
+			ResourceType:  "session",
+			ResourceID:    strings.TrimSpace(req.Email),
+			CorrelationID: cid,
+			Details:       "Account temporarily locked after repeated failures",
+		})
+		writeJSON(w, http.StatusLocked, map[string]any{
+			"ok":         false,
+			"tries_left": 0,
+			"error":      "ACCOUNT_LOCKED",
+		})
+		return
+	}
+	user, triesLeft, ok := h.auth.Authenticate(r.Context(), req.Email, req.Password)
 	if !ok {
 		h.store.AppendAudit(domain.AuditEntry{
 			ID:            "aud-" + generateID()[:12],
@@ -52,6 +80,7 @@ func (h *Handler) PostAuthLogin(w http.ResponseWriter, r *http.Request) {
 		Value:    token,
 		Path:     "/",
 		HttpOnly: true,
+		Secure:   isHTTPSRequest(r),
 		SameSite: http.SameSiteLaxMode,
 		MaxAge:   86400,
 	})
@@ -78,6 +107,7 @@ func (h *Handler) PostAuthLogout(w http.ResponseWriter, r *http.Request) {
 		Value:    "",
 		Path:     "/",
 		HttpOnly: true,
+		Secure:   isHTTPSRequest(r),
 		SameSite: http.SameSiteLaxMode,
 		MaxAge:   -1,
 	})

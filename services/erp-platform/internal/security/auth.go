@@ -21,6 +21,7 @@ const (
 	SessionCookieName = "axistech_session"
 	defaultAdminHash  = "pbkdf2_sha256$100000$3d372b5efd2b3ee2fa4a8df323f1fe4e$9d9a3de495edab4c4107df6f1d081b276e8b227fb49ef47b5bd170bdfb9ebeec"
 	maxLoginTries     = 3
+	loginLockDuration = 15 * time.Minute
 )
 
 type AuthUser struct {
@@ -49,6 +50,7 @@ type AuthManager struct {
 	signingKey  []byte
 	users       map[string]*AuthUser
 	failedTries map[string]int
+	lockedUntil map[string]time.Time
 	lookupFn    UserLookupFn
 	recordFn    RecordLoginFn
 }
@@ -141,6 +143,7 @@ func NewAuthManager(secretMaterial string) *AuthManager {
 		signingKey:  key[:],
 		users:       make(map[string]*AuthUser),
 		failedTries: make(map[string]int),
+		lockedUntil: make(map[string]time.Time),
 	}
 	am.users[adminEmail] = &AuthUser{
 		ID:           "usr-tbsg-admin-01",
@@ -182,6 +185,27 @@ func (a *AuthManager) RegisterUser(email, displayName, role, password string) er
 	return nil
 }
 
+// IsLocked reports whether the account is currently locked out and returns remaining duration.
+func (a *AuthManager) IsLocked(email string) (time.Duration, bool) {
+	norm := strings.ToLower(strings.TrimSpace(email))
+	if norm == "" {
+		return 0, false
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	until, ok := a.lockedUntil[norm]
+	if !ok {
+		return 0, false
+	}
+	rem := time.Until(until)
+	if rem <= 0 {
+		delete(a.lockedUntil, norm)
+		delete(a.failedTries, norm)
+		return 0, false
+	}
+	return rem, true
+}
+
 // Authenticate verifies credentials and returns (user, triesLeft, authenticated).
 func (a *AuthManager) Authenticate(ctx context.Context, email, password string) (*AuthUser, int, bool) {
 	norm := strings.ToLower(strings.TrimSpace(email))
@@ -190,6 +214,14 @@ func (a *AuthManager) Authenticate(ctx context.Context, email, password string) 
 	}
 
 	a.mu.Lock()
+	if until, ok := a.lockedUntil[norm]; ok {
+		if time.Now().UTC().Before(until) {
+			a.mu.Unlock()
+			return nil, 0, false
+		}
+		delete(a.lockedUntil, norm)
+		delete(a.failedTries, norm)
+	}
 	lookup := a.lookupFn
 	record := a.recordFn
 	user := a.users[norm]
@@ -203,10 +235,18 @@ func (a *AuthManager) Authenticate(ctx context.Context, email, password string) 
 
 	a.mu.Lock()
 	defer a.mu.Unlock()
+	if until, ok := a.lockedUntil[norm]; ok {
+		if time.Now().UTC().Before(until) {
+			return nil, 0, false
+		}
+		delete(a.lockedUntil, norm)
+		delete(a.failedTries, norm)
+	}
 	if user == nil || !user.Active || !VerifyPasswordPBKDF2(password, user.PasswordHash) {
 		fails := a.failedTries[norm] + 1
-		if fails > maxLoginTries {
+		if fails >= maxLoginTries {
 			fails = maxLoginTries
+			a.lockedUntil[norm] = time.Now().UTC().Add(loginLockDuration)
 		}
 		a.failedTries[norm] = fails
 		left := maxLoginTries - fails
@@ -217,6 +257,7 @@ func (a *AuthManager) Authenticate(ctx context.Context, email, password string) 
 	}
 
 	delete(a.failedTries, norm)
+	delete(a.lockedUntil, norm)
 	now := time.Now().UTC()
 	prevLogin := user.LastLoginUTC
 	user.LastLoginUTC = &now
@@ -273,6 +314,68 @@ func (a *AuthManager) VerifySession(token string) (*SessionClaims, bool) {
 		return nil, false
 	}
 	if time.Now().UTC().Unix() > claims.ExpiresUnix || claims.Email == "" {
+		return nil, false
+	}
+	return &claims, true
+}
+
+const ModuleSessionCookieName = "axs_mod_session"
+
+type ModuleSessionClaims struct {
+	UserID      string `json:"uid"`
+	Email       string `json:"email"`
+	FullName    string `json:"full_name"`
+	ModuleToken string `json:"mod_tok"`
+	ExpiresUnix int64  `json:"exp"`
+}
+
+// SignModuleSession signs a scoped HMAC-SHA256 session cookie bound to one API Module token.
+func (a *AuthManager) SignModuleSession(userID, email, fullName, moduleToken string, ttl time.Duration) (string, error) {
+	if strings.TrimSpace(email) == "" || strings.TrimSpace(moduleToken) == "" {
+		return "", fmt.Errorf("email and module_token are required")
+	}
+	claims := ModuleSessionClaims{
+		UserID:      userID,
+		Email:       strings.ToLower(strings.TrimSpace(email)),
+		FullName:    strings.TrimSpace(fullName),
+		ModuleToken: moduleToken,
+		ExpiresUnix: time.Now().UTC().Add(ttl).Unix(),
+	}
+	raw, err := json.Marshal(claims)
+	if err != nil {
+		return "", err
+	}
+	payloadB64 := base64.RawURLEncoding.EncodeToString(raw)
+	mac := hmac.New(sha256.New, a.signingKey)
+	mac.Write([]byte("mod:" + payloadB64))
+	sigHex := hex.EncodeToString(mac.Sum(nil))
+	return payloadB64 + "." + sigHex, nil
+}
+
+// VerifyModuleSession authenticates a module session cookie and checks expiry.
+func (a *AuthManager) VerifyModuleSession(token string) (*ModuleSessionClaims, bool) {
+	parts := strings.Split(strings.TrimSpace(token), ".")
+	if len(parts) != 2 {
+		return nil, false
+	}
+	gotSig, err := hex.DecodeString(parts[1])
+	if err != nil {
+		return nil, false
+	}
+	mac := hmac.New(sha256.New, a.signingKey)
+	mac.Write([]byte("mod:" + parts[0]))
+	if subtle.ConstantTimeCompare(gotSig, mac.Sum(nil)) != 1 {
+		return nil, false
+	}
+	raw, err := base64.RawURLEncoding.DecodeString(parts[0])
+	if err != nil {
+		return nil, false
+	}
+	var claims ModuleSessionClaims
+	if err := json.Unmarshal(raw, &claims); err != nil {
+		return nil, false
+	}
+	if time.Now().UTC().Unix() > claims.ExpiresUnix || claims.Email == "" || claims.ModuleToken == "" {
 		return nil, false
 	}
 	return &claims, true

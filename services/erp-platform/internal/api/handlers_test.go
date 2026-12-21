@@ -401,7 +401,7 @@ func TestGUT041_PureLucideAxisTechEnterpriseERPWorkflow(t *testing.T) {
 		"getActiveWorkspaceContext",
 		"renderAudit",
 		"powerBadge",
-		"PAGE_SIZE = 20",
+		"PAGE_SIZE = 5",
 		"weatherSymbolBadgeHtml",
 		"ERPIcons",
 	} {
@@ -480,7 +480,7 @@ func TestGUT046_ApiModuleDeviceModesAnd10RowPagination(t *testing.T) {
 	appRec := httptest.NewRecorder()
 	router.ServeHTTP(appRec, httptest.NewRequest(http.MethodGet, "/js/app.js", nil))
 	appJs := appRec.Body.String()
-	for _, sym := range []string{"API_MODULE_PAGE_SIZE = 10", "renderApiModuleDevice", "API_FORECAST_METRICS"} {
+	for _, sym := range []string{"API_MODULE_PAGE_SIZE = 5", "renderApiModuleDevice", "API_FORECAST_METRICS"} {
 		if !strings.Contains(appJs, sym) {
 			t.Fatalf("app.js missing API Module Device symbol %q", sym)
 		}
@@ -633,7 +633,7 @@ func TestGUT053_StandaloneModuleJSLeastPrivilegeAndAutoSync(t *testing.T) {
 		t.Fatalf("failed loading /js/module-view.js: %d", rec.Code)
 	}
 	js := rec.Body.String()
-	for _, required := range []string{`/api/tbsgagtech/v1/modules/`, `EventSource("/api/erp/v1/events")`, `setInterval`, `PAGE_SIZE = 10`, `sync_update`} {
+	for _, required := range []string{`/api/tbsgagtech/v1/modules/`, `EventSource("/api/erp/v1/events")`, `setInterval`, `PAGE_SIZE = 5`, `sync_update`} {
 		if !strings.Contains(js, required) {
 			t.Fatalf("module-view.js missing required isolated auto-sync contract %q", required)
 		}
@@ -1029,20 +1029,39 @@ func TestGUT045_RateLimiterAndRequireAPIKeyMutationGuard(t *testing.T) {
 		t.Fatalf("expected 200 with valid X-API-Key, got %d: %s", rec2.Code, rec2.Body.String())
 	}
 
+	reqGetNoKey := httptest.NewRequest(http.MethodGet, "/api/erp/v1/security/status", nil)
+	reqGetNoKey.RemoteAddr = "198.51.100.10:12345"
+	recGetNoKey := httptest.NewRecorder()
+	router.ServeHTTP(recGetNoKey, reqGetNoKey)
+	if recGetNoKey.Code != http.StatusUnauthorized {
+		t.Fatalf("expected 401 for unauthenticated ERP GET with RequireAPIKey, got %d", recGetNoKey.Code)
+	}
+
 	reqGet := httptest.NewRequest(http.MethodGet, "/api/erp/v1/security/status", nil)
 	reqGet.RemoteAddr = "198.51.100.10:12345"
+	reqGet.Header.Set("X-API-Key", "erp-mutation-secret")
 	rec3 := httptest.NewRecorder()
 	router.ServeHTTP(rec3, reqGet)
 	if rec3.Code != http.StatusOK {
-		t.Fatalf("expected 200 for 3rd request within RPM limit, got %d", rec3.Code)
+		t.Fatalf("expected 200 for 2nd keyed request within RPM limit, got %d", rec3.Code)
+	}
+
+	reqGet3 := httptest.NewRequest(http.MethodGet, "/api/erp/v1/security/status", nil)
+	reqGet3.RemoteAddr = "198.51.100.10:12345"
+	reqGet3.Header.Set("X-API-Key", "erp-mutation-secret")
+	rec3b := httptest.NewRecorder()
+	router.ServeHTTP(rec3b, reqGet3)
+	if rec3b.Code != http.StatusOK {
+		t.Fatalf("expected 200 for 3rd keyed request within RPM limit, got %d", rec3b.Code)
 	}
 
 	reqLimited := httptest.NewRequest(http.MethodGet, "/api/erp/v1/security/status", nil)
 	reqLimited.RemoteAddr = "198.51.100.10:12345"
+	reqLimited.Header.Set("X-API-Key", "erp-mutation-secret")
 	rec4 := httptest.NewRecorder()
 	router.ServeHTTP(rec4, reqLimited)
 	if rec4.Code != http.StatusTooManyRequests || rec4.Header().Get("Retry-After") == "" {
-		t.Fatalf("expected 429 rate limit on 4th request, got %d", rec4.Code)
+		t.Fatalf("expected 429 rate limit on 4th keyed request, got %d", rec4.Code)
 	}
 }
 
@@ -1110,7 +1129,7 @@ func TestGUT064_VietnamUTCPlus7DisplayConversion(t *testing.T) {
 		{"/", []string{"UTC+7 (VN)", "Last Reported (UTC+7)", "Time (UTC+7)", "Timestamp (UTC+7)"}},
 		{"/tbsgagtech/v1/modules/devices/demo", []string{"UTC+7"}},
 		{"/js/app.js", []string{"ERPTime.formatDateTime", "UTC+7"}},
-		{"/js/module-view.js", []string{"ERPTime.formatDateTime", "UTC+7"}},
+		{"/js/module-view.js", []string{"ERPTime.formatTableDateTime", "UTC+7"}},
 		{"/js/charts.js", []string{"ERPTime.formatDateTime", "UTC+7"}},
 		{"/js/login-u062.js", []string{"fmtVnLogin", "UTC+7"}},
 	}
@@ -1767,11 +1786,11 @@ func TestGUT074_AccessMonitorPaginationUIContracts(t *testing.T) {
 	}
 	appJS := jsRec.Body.String()
 
-	if !strings.Contains(appJS, "const PAGE_SIZE = 20;") {
-		t.Fatalf("app.js must preserve const PAGE_SIZE = 20;")
+	if !strings.Contains(appJS, "const PAGE_SIZE = 5;") {
+		t.Fatalf("app.js must preserve const PAGE_SIZE = 5;")
 	}
-	if !strings.Contains(appJS, "const ACCESS_PAGE_SIZE = 10;") {
-		t.Fatalf("app.js must define const ACCESS_PAGE_SIZE = 10;")
+	if !strings.Contains(appJS, "const ACCESS_PAGE_SIZE = 5;") {
+		t.Fatalf("app.js must define const ACCESS_PAGE_SIZE = 5;")
 	}
 	if !strings.Contains(appJS, "accessFetchSeq") {
 		t.Fatalf("app.js must guard concurrent Access Monitoring fetches with accessFetchSeq")

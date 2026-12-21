@@ -172,3 +172,31 @@ def test_ut_035_unknown_sensor_code_uses_generic_fallback() -> None:
     assert snap.status == "LIVE"
     assert snap.readings[0].metric == "canopy_temp"
     assert snap.readings[0].value == pytest.approx(28.4)
+
+
+@pytest.mark.asyncio
+async def test_ut_077_demo_weather_12_metrics_and_wind_dir_aliases() -> None:
+    from axisstream_bridge.application.demo_provider import DemoAxisStreamProvider
+    from axisstream_bridge.infrastructure.axisstream.telemetry_client import WeatherTelemetryMapper
+
+    provider = DemoAxisStreamProvider()
+    projects = await provider.list_projects()
+    devices = await provider.list_devices(projects[0].id)
+    weather_dev = next(d for d in devices if d.source_code == "weather")
+    res = await provider.fetch_batch_telemetry("tbncorp", [weather_dev], date(2026, 12, 21), date(2026, 12, 21))
+    metric_names = {r.metric for r in res.snapshots[0].readings}
+    assert "wind_direction" in metric_names
+    assert len(metric_names) == 12
+    wd = next(r for r in res.snapshots[0].readings if r.metric == "wind_direction")
+    assert 0 <= wd.value <= 360
+    assert wd.unit in ("°", "deg")
+
+    mapper = WeatherTelemetryMapper()
+    for alias in ("wind_dir", "wind_dir_deg", "wind_dir_deg_avg", "windDirectionDeg"):
+        snap = mapper.map_payload(
+            _dev("79DAAFB4", "weather"),
+            {"recentData": {"time": "2026-12-21T04:00:00.000Z", alias: "202.5"}},
+        )
+        assert snap.readings[0].metric == "wind_direction"
+        assert snap.readings[0].value == pytest.approx(202.5)
+        assert snap.readings[0].unit in ("°", "deg")

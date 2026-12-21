@@ -19,18 +19,44 @@ import (
 )
 
 const (
-	DeviceTokenPrefix   = "dev_"
-	ForecastTokenPrefix = "fcp_"
+	DeviceTokenPrefix    = "dev_"
+	ForecastTokenPrefix  = "fcp_"
+	CompositeTokenPrefix = "cmp_"
+	MaxCompositeDevices  = 20
+	MaxCompositeForecast = 10
 )
 
+// CompositeDeviceRef stores a compact project+device pair inside a `cmp_` token.
+type CompositeDeviceRef struct {
+	ProjectID string `json:"p"`
+	DeviceID  string `json:"d"`
+}
+
+// CompositeForecastRef stores a compact project+WGS84 point inside a `cmp_` token.
+type CompositeForecastRef struct {
+	ProjectID string  `json:"p"`
+	Latitude  float64 `json:"lat"`
+	Longitude float64 `json:"lon"`
+}
+
+// CompositeTokenClaims represents the decrypted contents of an aggregated `cmp_` token.
+type CompositeTokenClaims struct {
+	Title     string                 `json:"title,omitempty"`
+	Devices   []CompositeDeviceRef   `json:"devices,omitempty"`
+	Forecasts []CompositeForecastRef `json:"forecasts,omitempty"`
+}
+
 type resourceTokenPayload struct {
-	Type       string   `json:"t"`
-	ProjectID  string   `json:"p"`
-	DeviceID   string   `json:"d,omitempty"`
-	Latitude   *float64 `json:"lat,omitempty"`
-	Longitude  *float64 `json:"lon,omitempty"`
-	Version    int      `json:"v"`
-	Generation int      `json:"g,omitempty"`
+	Type       string                 `json:"t"`
+	ProjectID  string                 `json:"p"`
+	DeviceID   string                 `json:"d,omitempty"`
+	Latitude   *float64               `json:"lat,omitempty"`
+	Longitude  *float64               `json:"lon,omitempty"`
+	Title      string                 `json:"ti,omitempty"`
+	Devices    []CompositeDeviceRef   `json:"ds,omitempty"`
+	Forecasts  []CompositeForecastRef `json:"fs,omitempty"`
+	Version    int                    `json:"v"`
+	Generation int                    `json:"g,omitempty"`
 }
 
 // TokenPolicyState represents the active opaque token generation and TTL auto-rotation policy.
@@ -456,4 +482,94 @@ func (c *ResourceTokenCodec) DecodeForecastToken(token string) (string, float64,
 		return "", 0, 0, errors.New("invalid WGS84 coordinate claim")
 	}
 	return p.ProjectID, *p.Latitude, *p.Longitude, nil
+}
+
+// EncodeCompositeToken seals n devices + n forecast points into an opaque `cmp_<base64url>` token.
+func (c *ResourceTokenCodec) EncodeCompositeToken(claims CompositeTokenClaims) (string, error) {
+	devs := make([]CompositeDeviceRef, 0, len(claims.Devices))
+	seenDev := make(map[string]bool)
+	for _, d := range claims.Devices {
+		pid := strings.TrimSpace(d.ProjectID)
+		did := strings.TrimSpace(d.DeviceID)
+		if pid == "" || did == "" {
+			continue
+		}
+		key := pid + "|" + did
+		if seenDev[key] {
+			continue
+		}
+		seenDev[key] = true
+		devs = append(devs, CompositeDeviceRef{ProjectID: pid, DeviceID: did})
+	}
+	fcs := make([]CompositeForecastRef, 0, len(claims.Forecasts))
+	seenFc := make(map[string]bool)
+	for _, f := range claims.Forecasts {
+		pid := strings.TrimSpace(f.ProjectID)
+		if pid == "" {
+			continue
+		}
+		if math.IsNaN(f.Latitude) || math.IsInf(f.Latitude, 0) || f.Latitude < -90 || f.Latitude > 90 ||
+			math.IsNaN(f.Longitude) || math.IsInf(f.Longitude, 0) || f.Longitude < -180 || f.Longitude > 180 {
+			return "", errors.New("forecast WGS84 coordinate out of bounds")
+		}
+		rlat := math.Round(f.Latitude*1e5) / 1e5
+		rlon := math.Round(f.Longitude*1e5) / 1e5
+		key := fmt.Sprintf("%s|%.5f|%.5f", pid, rlat, rlon)
+		if seenFc[key] {
+			continue
+		}
+		seenFc[key] = true
+		fcs = append(fcs, CompositeForecastRef{ProjectID: pid, Latitude: rlat, Longitude: rlon})
+	}
+	if len(devs) == 0 && len(fcs) == 0 {
+		return "", errors.New("at least one device or forecast item is required")
+	}
+	if len(devs) > MaxCompositeDevices {
+		return "", fmt.Errorf("maximum %d devices allowed in a composite module", MaxCompositeDevices)
+	}
+	if len(fcs) > MaxCompositeForecast {
+		return "", fmt.Errorf("maximum %d forecasts allowed in a composite module", MaxCompositeForecast)
+	}
+	title := strings.TrimSpace(claims.Title)
+	runes := []rune(title)
+	if len(runes) > 80 {
+		title = string(runes[:80])
+	}
+	primaryProj := "composite"
+	if len(devs) > 0 {
+		primaryProj = devs[0].ProjectID
+	} else if len(fcs) > 0 {
+		primaryProj = fcs[0].ProjectID
+	}
+	tok, err := c.encryptPayload(resourceTokenPayload{
+		Type:      "cmp",
+		ProjectID: primaryProj,
+		Title:     title,
+		Devices:   devs,
+		Forecasts: fcs,
+		Version:   1,
+	})
+	if err != nil {
+		return "", err
+	}
+	return CompositeTokenPrefix + tok, nil
+}
+
+// DecodeCompositeToken authenticates and unwraps a `cmp_<base64url>` token.
+func (c *ResourceTokenCodec) DecodeCompositeToken(token string) (*CompositeTokenClaims, error) {
+	if !strings.HasPrefix(token, CompositeTokenPrefix) {
+		return nil, errors.New("composite token must start with cmp_")
+	}
+	p, err := c.decryptPayload(strings.TrimPrefix(token, CompositeTokenPrefix), "cmp")
+	if err != nil {
+		return nil, err
+	}
+	if len(p.Devices) == 0 && len(p.Forecasts) == 0 {
+		return nil, errors.New("composite token contains no modules")
+	}
+	return &CompositeTokenClaims{
+		Title:     p.Title,
+		Devices:   p.Devices,
+		Forecasts: p.Forecasts,
+	}, nil
 }

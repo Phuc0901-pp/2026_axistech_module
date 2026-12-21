@@ -42,6 +42,11 @@ type ERPService struct {
 	log           *slog.Logger
 	rateLimitRPM  int
 	requireAPIKey bool
+	postSyncHook  func(context.Context)
+}
+
+func (s *ERPService) SetPostSyncHook(fn func(context.Context)) {
+	s.postSyncHook = fn
 }
 
 func NewERPService(store *repository.Store, bridge BridgeClient, hub *realtime.Hub, log *slog.Logger) *ERPService {
@@ -132,6 +137,9 @@ func (s *ERPService) SyncOnce(ctx context.Context, cid string) error {
 			"new_readings": totalNew,
 		},
 	})
+	if s.postSyncHook != nil {
+		s.postSyncHook(ctx)
+	}
 	return nil
 }
 

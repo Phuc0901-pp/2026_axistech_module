@@ -10,5 +10,8 @@ RUN pip install --no-cache-dir -r requirements.txt
 
 COPY src ./src
 
+RUN groupadd -g 10002 bridgeuser && useradd -u 10002 -g bridgeuser -s /sbin/nologin -M bridgeuser && chown -R bridgeuser:bridgeuser /app
+USER bridgeuser
+
 EXPOSE 8001
 CMD ["uvicorn", "axisstream_bridge.interfaces.api.app:app", "--host", "0.0.0.0", "--port", "8001"]

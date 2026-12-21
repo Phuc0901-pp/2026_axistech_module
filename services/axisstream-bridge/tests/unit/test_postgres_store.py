@@ -273,3 +273,66 @@ def test_ut_075_phase2_migration_contract() -> None:
         "secret_key",
     ):
         assert forbidden not in lowered
+
+
+def test_ut_076_hardening_ratelimit_migration_and_dockerfile() -> None:
+    root = Path(__file__).resolve().parents[4]
+    sql_007_path = root / "db" / "migrations" / "007_hardening_ratelimit_and_indexes.sql"
+    assert sql_007_path.exists()
+    sql_007 = sql_007_path.read_text(encoding="utf-8")
+
+    assert "CREATE TABLE IF NOT EXISTS ops.user_rate_limits" in sql_007
+    assert "ON CONFLICT (subject_key) DO NOTHING" in sql_007
+
+    for table_ref in (
+        "ON compliance.api_access_devices",
+        "ON compliance.api_access_logs",
+        "ON telemetry.readings",
+    ):
+        assert table_ref in sql_007
+
+    for idx_name in (
+        "idx_compliance_access_devices_last_key",
+        "idx_compliance_access_devices_ip_last",
+        "idx_compliance_access_logs_ts_id",
+        "idx_compliance_access_logs_device_ts",
+        "idx_compliance_access_logs_type_status_ts",
+        "idx_tel_readings_proj_ts_cover",
+        "idx_tel_readings_dev_ts",
+    ):
+        assert f"CREATE INDEX IF NOT EXISTS {idx_name}" in sql_007
+
+    assert "GRANT SELECT, INSERT, UPDATE ON ops.user_rate_limits TO agtech_erp_app" in sql_007
+
+    # Zero plaintext secrets (ignore operational comment and the 'API_KEY' / 'role:API_KEY' role enum labels)
+    non_comment_lines = [
+        line for line in sql_007.splitlines() if not line.lstrip().startswith("--")
+    ]
+    sanitized_body = (
+        "\n".join(non_comment_lines)
+        .replace("'role:API_KEY'", "")
+        .replace("'API_KEY'", "")
+        .lower()
+    )
+    for forbidden in (
+        "password",
+        "smtp_pass",
+        "api_key",
+        "bearer ",
+        "private key",
+        "secret_key",
+        "pbkdf2_sha256",
+    ):
+        assert forbidden not in sanitized_body
+
+    bridge_dir = Path(__file__).resolve().parents[2]
+    dockerfile = (bridge_dir / "Dockerfile").read_text(encoding="utf-8")
+    assert "USER bridgeuser" in dockerfile
+
+    reqs = (bridge_dir / "requirements.txt").read_text(encoding="utf-8").lower()
+    assert "pytest" not in reqs
+    assert "respx" not in reqs
+
+    reqs_dev = (bridge_dir / "requirements-dev.txt").read_text(encoding="utf-8").lower()
+    assert "pytest" in reqs_dev
+    assert "respx" in reqs_dev

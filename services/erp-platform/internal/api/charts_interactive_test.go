@@ -80,12 +80,14 @@ func TestGUT075_InteractiveChartZoomRangeMinMaxAvg(t *testing.T) {
 	}
 
 	for _, rangeToken := range []string{
-		`label: "1H"`,
-		`label: "6H"`,
-		`label: "24H"`,
-		`label: "7D"`,
+		`label: "1 ngày"`,
+		`label: "7 ngày"`,
+		`label: "1 tháng"`,
 		`label: "Tất cả"`,
 		"computeRangeRatios",
+		"erp-chart-daterange",
+		"erp-chart-lightbox",
+		`"expand"`,
 	} {
 		if !strings.Contains(chartsJS, rangeToken) {
 			t.Fatalf("charts.js missing time-range filter token %s", rangeToken)
@@ -153,5 +155,39 @@ func TestGUT075_InteractiveChartZoomRangeMinMaxAvg(t *testing.T) {
 		if !strings.Contains(moduleViewJS, modToken) {
 			t.Fatalf("module-view.js missing required dynamic stats token %q", modToken)
 		}
+	}
+
+	// 5. Synchronized table & chart date search on both API Module Device and standalone module view
+	indexHTML := fetchText("/index.html")
+	moduleHTML := fetchText("/module-view.html")
+	appJS := fetchText("/js/app.js")
+	if !strings.Contains(indexHTML, `id="apiModuleDateSearch"`) {
+		t.Fatal("index.html missing #apiModuleDateSearch")
+	}
+	if !strings.Contains(moduleHTML, `id="standaloneDateSearch"`) {
+		t.Fatal("module-view.html missing #standaloneDateSearch")
+	}
+	for name, body := range map[string]string{
+		"app.js":         appJS,
+		"module-view.js": moduleViewJS,
+		"charts.js":      chartsJS,
+	} {
+		lower := strings.ToLower(body)
+		for _, forbidden := range []string{"onclick=", "onchange="} {
+			if strings.Contains(lower, forbidden) {
+				t.Fatalf("%s must not contain inline handler %q", name, forbidden)
+			}
+		}
+	}
+	for _, tok := range []string{"filterPointsByVnDate", "externalDateFilter"} {
+		if !strings.Contains(appJS, tok) {
+			t.Fatalf("app.js missing synchronized date search token %q", tok)
+		}
+		if !strings.Contains(moduleViewJS, tok) {
+			t.Fatalf("module-view.js missing synchronized date search token %q", tok)
+		}
+	}
+	if !strings.Contains(chartsJS, "externalDateFilter") {
+		t.Fatal("charts.js missing externalDateFilter sync")
 	}
 }

@@ -75,3 +75,80 @@ type EmailReportRecord struct {
 	ErrorMessage   string    `json:"error_message,omitempty"`
 	SentAtUTC      time.Time `json:"sent_at_utc"`
 }
+
+// CompositeComparePair stores a saved comparison pairing between two composite sources.
+type CompositeComparePair struct {
+	ID      string `json:"id"`
+	SourceA string `json:"source_a"`
+	MetricA string `json:"metric_a"`
+	SourceB string `json:"source_b"`
+	MetricB string `json:"metric_b"`
+}
+
+// SavedCompositeModule persists a user-created composite API module configuration.
+type SavedCompositeModule struct {
+	ID             string                 `json:"id"`
+	Title          string                 `json:"title"`
+	Token          string                 `json:"token"`
+	DeviceTokens   []string               `json:"device_tokens"`
+	ForecastTokens []string               `json:"forecast_tokens"`
+	DeviceCount    int                    `json:"device_count"`
+	ForecastCount  int                    `json:"forecast_count"`
+	ComparePairs   []CompositeComparePair `json:"compare_pairs,omitempty"`
+	APIURL         string                 `json:"api_url"`
+	UIURL          string                 `json:"ui_url"`
+	EmbedURL       string                 `json:"embed_url"`
+	CreatedBy      string                 `json:"created_by"`
+	CreatedAtUTC   time.Time              `json:"created_at_utc"`
+	UpdatedAtUTC   time.Time              `json:"updated_at_utc"`
+}
+
+// ModuleAlertThreshold configures email notifications for a metric on an API Module.
+type ModuleAlertThreshold struct {
+	ID               string     `json:"id"`
+	ModuleToken      string     `json:"module_token"`
+	ModuleKind       string     `json:"module_kind"` // devices | forecast | composite
+	ModuleLabel      string     `json:"module_label"`
+	Metric           string     `json:"metric"`
+	MinValue         *float64   `json:"min_value,omitempty"`
+	MaxValue         *float64   `json:"max_value,omitempty"`
+	Condition        string     `json:"condition"` // in_range | out_of_range
+	NotifyEmail      string     `json:"notify_email"`
+	CooldownMin      int        `json:"cooldown_min"`
+	Enabled          bool       `json:"enabled"`
+	LastTriggeredUTC *time.Time `json:"last_triggered_utc,omitempty"`
+	TriggerCount     int        `json:"trigger_count"`
+	CreatedAtUTC     time.Time  `json:"created_at_utc"`
+	UpdatedAtUTC     time.Time  `json:"updated_at_utc"`
+}
+
+// ModuleUserAccount represents a per-API-Page registered user with 24h email activation.
+type ModuleUserAccount struct {
+	ID                     string     `json:"id"`
+	ModuleToken            string     `json:"module_token"`
+	ModuleKind             string     `json:"module_kind"`
+	ModuleLabel            string     `json:"module_label"`
+	Email                  string     `json:"email"`
+	FullName               string     `json:"full_name"`
+	PasswordHash           string     `json:"-"`
+	MustChangePassword     bool       `json:"must_change_password"`
+	Status                 string     `json:"status"` // PENDING_ACTIVATION | ACTIVE | LOCKED | EXPIRED
+	ActivationTokenHash    string     `json:"-"`
+	ActivationExpiresAtUTC time.Time  `json:"activation_expires_at_utc"`
+	ActivatedAtUTC         *time.Time `json:"activated_at_utc,omitempty"`
+	LastLoginAtUTC         *time.Time `json:"last_login_at_utc,omitempty"`
+	LastActivityAtUTC      *time.Time `json:"last_activity_at_utc,omitempty"`
+	CreatedAtUTC           time.Time  `json:"created_at_utc"`
+}
+
+// IPAccessSummaryRow aggregates access telemetry per client IP address.
+type IPAccessSummaryRow struct {
+	ClientIP        string    `json:"client_ip"`
+	DeviceLabel     string    `json:"device_label"`
+	LastResource    string    `json:"last_resource"`
+	TotalHits       int64     `json:"total_hits"`
+	PageHits        int64     `json:"page_hits"`
+	APIHits         int64     `json:"api_hits"`
+	DeniedHits      int64     `json:"denied_hits"`
+	LastAccessedUTC time.Time `json:"last_accessed_utc"`
+}

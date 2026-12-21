@@ -103,6 +103,14 @@ func resolveModulePageResourceName(h *Handler, reqPath string) string {
 			}
 		}
 		return tokenShortLabel(tok, reqPath)
+	case strings.HasPrefix(reqPath, "/tbsgagtech/v1/modules/composite/"):
+		tok := strings.Trim(strings.TrimPrefix(reqPath, "/tbsgagtech/v1/modules/composite/"), "/")
+		if h != nil && h.tokens != nil {
+			if claims, err := h.tokens.DecodeCompositeToken(tok); err == nil && strings.TrimSpace(claims.Title) != "" {
+				return claims.Title
+			}
+		}
+		return tokenShortLabel(tok, reqPath)
 	default:
 		return reqPath
 	}
@@ -110,13 +118,19 @@ func resolveModulePageResourceName(h *Handler, reqPath string) string {
 
 // NewRouterWithOptions builds the ERP HTTP mux with custom ISO 27001 middleware options.
 func NewRouterWithOptions(h *Handler, log *slog.Logger, opts RouterSecurityOptions) http.Handler {
-	if opts.SessionVerifier == nil && h != nil && h.auth != nil {
-		opts.SessionVerifier = func(r *http.Request) bool {
+	if opts.SessionClaimsResolver == nil && h != nil && h.auth != nil {
+		opts.SessionClaimsResolver = func(r *http.Request) (*security.SessionClaims, bool) {
 			cookie, err := r.Cookie(security.SessionCookieName)
 			if err != nil {
-				return false
+				return nil, false
 			}
-			_, ok := h.auth.VerifySession(cookie.Value)
+			return h.auth.VerifySession(cookie.Value)
+		}
+	}
+	if opts.SessionVerifier == nil && opts.SessionClaimsResolver != nil {
+		resolver := opts.SessionClaimsResolver
+		opts.SessionVerifier = func(r *http.Request) bool {
+			_, ok := resolver(r)
 			return ok
 		}
 	}
@@ -158,6 +172,10 @@ func NewRouterWithOptions(h *Handler, log *slog.Logger, opts RouterSecurityOptio
 	mux.HandleFunc("GET /api/erp/v1/access/summary", h.GetAccessSummary)
 	mux.HandleFunc("GET /api/erp/v1/access/devices", h.GetAccessDevices)
 	mux.HandleFunc("GET /api/erp/v1/access/logs", h.GetAccessLogs)
+	mux.HandleFunc("GET /api/erp/v1/access/modules-audit", h.GetModulesAuditSummary)
+	mux.HandleFunc("GET /api/erp/v1/modules/users", h.ListModuleUsersAdmin)
+	mux.HandleFunc("POST /api/erp/v1/modules/users/", h.PostModuleUserStatusAdmin)
+	mux.HandleFunc("DELETE /api/erp/v1/modules/users/", h.DeleteModuleUserAdmin)
 	mux.HandleFunc("GET /api/erp/v1/reports/daily", h.GetDailyReports)
 	mux.HandleFunc("POST /api/erp/v1/reports/send-now", h.PostDailyReportSendNow)
 
@@ -173,6 +191,20 @@ func NewRouterWithOptions(h *Handler, log *slog.Logger, opts RouterSecurityOptio
 	mux.HandleFunc("GET /api/tbsgagtech/v1/modules/catalog", h.GetModulesCatalog)
 	mux.HandleFunc("GET /api/tbsgagtech/v1/modules/devices/", h.GetDeviceModule)
 	mux.HandleFunc("GET /api/tbsgagtech/v1/modules/forecast/", h.GetForecastModule)
+	mux.HandleFunc("GET /api/tbsgagtech/v1/modules/composite/saved", h.ListSavedComposites)
+	mux.HandleFunc("DELETE /api/tbsgagtech/v1/modules/composite/saved/", h.DeleteSavedComposite)
+	mux.HandleFunc("POST /api/tbsgagtech/v1/modules/composite/compare-pairs", h.SaveCompositeComparePairs)
+	mux.HandleFunc("POST /api/tbsgagtech/v1/modules/composite", h.CreateCompositeModule)
+	mux.HandleFunc("GET /api/tbsgagtech/v1/modules/composite/", h.GetCompositeModule)
+	mux.HandleFunc("GET /api/tbsgagtech/v1/modules/thresholds", h.ListModuleThresholds)
+	mux.HandleFunc("POST /api/tbsgagtech/v1/modules/thresholds", h.CreateModuleThreshold)
+	mux.HandleFunc("DELETE /api/tbsgagtech/v1/modules/thresholds/", h.DeleteModuleThreshold)
+	mux.HandleFunc("POST /api/tbsgagtech/v1/modules/users/register", h.PostModuleUserRegister)
+	mux.HandleFunc("POST /api/tbsgagtech/v1/modules/auth/login", h.PostModuleAuthLogin)
+	mux.HandleFunc("POST /api/tbsgagtech/v1/modules/auth/logout", h.PostModuleAuthLogout)
+	mux.HandleFunc("POST /api/tbsgagtech/v1/modules/auth/change-password", h.PostModuleAuthChangePassword)
+	mux.HandleFunc("GET /api/tbsgagtech/v1/modules/auth/me", h.GetModuleAuthMe)
+	mux.HandleFunc("GET /tbsgagtech/v1/activate", h.GetActivateModuleUser)
 
 	// Dedicated Isolated Standalone Module Pages (strip all ERP chrome)
 	serveModuleView := serveVersionedHTML("static/module-view.html")
@@ -189,6 +221,7 @@ func NewRouterWithOptions(h *Handler, log *slog.Logger, opts RouterSecurityOptio
 	}
 	mux.HandleFunc("GET /tbsgagtech/v1/modules/devices/", trackAndServeModuleView)
 	mux.HandleFunc("GET /tbsgagtech/v1/modules/forecast/", trackAndServeModuleView)
+	mux.HandleFunc("GET /tbsgagtech/v1/modules/composite/", trackAndServeModuleView)
 
 	// Deep-link ISO SPA routes (/tbsgagtech/v1/* admin ERP workspace)
 	serveIndexView := serveVersionedHTML("static/index.html")

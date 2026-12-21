@@ -1,51 +1,66 @@
-/* ISA-101 High-Performance HMI & ISO 9241 Semantic Data Tokens */
+/* Organic Biophilic AgTech Precision Design Tokens (Dark & Light) */
 :root {
-  --bg: #060b16;
-  --surface: #0b1220;
-  --surface-2: #121c2e;
-  --surface-3: #1b2942;
-  --border: #23334e;
-  --text: #f8fafc;
-  --text-soft: #cbd5e1;
-  --muted: #8da2be;
-  --accent: #38bdf8;
-  --accent-2: #0ea5e9;
-  --accent-dim: rgba(56, 189, 248, 0.14);
-  --ok: #10b981;
-  --ok-dim: rgba(16, 185, 129, 0.16);
-  --warn: #f59e0b;
-  --warn-dim: rgba(245, 158, 11, 0.16);
-  --danger: #ef4444;
-  --danger-dim: rgba(239, 68, 68, 0.16);
-  --neutral: #64748b;
-  --neutral-dim: rgba(100, 116, 139, 0.18);
-  --shadow-lg: 0 20px 50px rgba(0, 0, 0, 0.48);
+  --bg: #080d0b;
+  --surface: #0f1714;
+  --surface-2: #15201c;
+  --surface-3: #1c2b25;
+  --border: rgba(148, 198, 170, 0.14);
+  --border-strong: rgba(148, 198, 170, 0.24);
+  --text: #f1f5f3;
+  --text-soft: #cbd8d2;
+  --muted: #8fa399;
+  --accent: #22c55e;
+  --accent-2: #10b981;
+  --accent-dim: rgba(34, 197, 94, 0.14);
+  --accent-ink: #052e16;
+  --gold: #eab308;
+  --ok: #22c55e;
+  --ok-dim: rgba(34, 197, 94, 0.15);
+  --warn: #eab308;
+  --warn-dim: rgba(234, 179, 8, 0.15);
+  --danger: #f87171;
+  --danger-dim: rgba(248, 113, 113, 0.15);
+  --neutral: #6b7d74;
+  --neutral-dim: rgba(107, 125, 116, 0.18);
+  --shadow-lg: 0 24px 56px -18px rgba(0, 0, 0, 0.62);
+  --shadow-card: 0 1px 0 rgba(255, 255, 255, 0.04) inset, 0 8px 24px -16px rgba(0, 0, 0, 0.55);
+  --shadow-card-hover: 0 1px 0 rgba(34, 197, 94, 0.14) inset, 0 14px 30px -16px rgba(0, 0, 0, 0.65);
+  --focus-ring: 0 0 0 3px rgba(34, 197, 94, 0.28);
   --radius-sm: 8px;
-  --radius-md: 12px;
-  --radius-lg: 16px;
+  --radius-md: 14px;
+  --radius-lg: 18px;
+  --ease-smooth: cubic-bezier(.2, .8, .2, 1);
+  --dur-ui: 150ms;
+  --dur-panel: 180ms;
 }
 
 [data-theme="light"] {
-  --bg: #f4f7fb;
+  --bg: #f4f7f5;
   --surface: #ffffff;
-  --surface-2: #edf2f8;
-  --surface-3: #e2e8f0;
-  --border: #cbd5e1;
-  --text: #0f172a;
-  --text-soft: #334155;
-  --muted: #52637a;
-  --accent: #0284c7;
-  --accent-2: #0ea5e9;
-  --accent-dim: rgba(2, 132, 199, 0.12);
-  --ok: #059669;
-  --ok-dim: rgba(5, 150, 105, 0.14);
-  --warn: #d97706;
-  --warn-dim: rgba(217, 119, 6, 0.14);
+  --surface-2: #ebf2ee;
+  --surface-3: #dfeae4;
+  --border: #c9ddd2;
+  --border-strong: #a7c4b5;
+  --text: #0f2419;
+  --text-soft: #2e4a3b;
+  --muted: #4d6659;
+  --accent: #15803d;
+  --accent-2: #16a34a;
+  --accent-dim: rgba(21, 128, 61, 0.11);
+  --accent-ink: #ffffff;
+  --gold: #a16207;
+  --ok: #15803d;
+  --ok-dim: rgba(21, 128, 61, 0.12);
+  --warn: #a16207;
+  --warn-dim: rgba(161, 98, 7, 0.12);
   --danger: #dc2626;
-  --danger-dim: rgba(220, 38, 38, 0.14);
-  --neutral: #64748b;
-  --neutral-dim: rgba(100, 116, 139, 0.14);
-  --shadow-lg: 0 18px 40px rgba(15, 23, 42, 0.14);
+  --danger-dim: rgba(220, 38, 38, 0.12);
+  --neutral: #5f7268;
+  --neutral-dim: rgba(95, 114, 104, 0.14);
+  --shadow-lg: 0 20px 44px -18px rgba(15, 36, 25, 0.16);
+  --shadow-card: 0 1px 2px rgba(15, 36, 25, 0.04), 0 8px 20px -14px rgba(15, 36, 25, 0.10);
+  --shadow-card-hover: 0 1px 2px rgba(21, 128, 61, 0.08), 0 14px 28px -14px rgba(15, 36, 25, 0.14);
+  --focus-ring: 0 0 0 3px rgba(21, 128, 61, 0.22);
 }
 
 .tabular-nums {

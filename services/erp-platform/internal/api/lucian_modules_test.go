@@ -293,3 +293,75 @@ func TestGUT076_LucianModules098_070_008StrictCSPAndMIT(t *testing.T) {
 		})
 	}
 }
+
+func TestGUT081_LucianModules447_039AndBiophilicTokens(t *testing.T) {
+	router := newLucianModulesTestRouter(t)
+
+	for _, tc := range []struct {
+		path   string
+		header string
+		must   []string
+	}{
+		{
+			path:   "/css/theme-u447.css",
+			header: "/* Lucian UX/UI Prompt #447 · MIT License (c) 2026 Seokwoooo · https://lucianlabs.dev/uxui-prompt/#447 */",
+			must:   []string{".u447", "@media (prefers-reduced-motion: reduce)"},
+		},
+		{
+			path:   "/js/theme-u447.js",
+			header: "/* Lucian UX/UI Prompt #447 · MIT License (c) 2026 Seokwoooo · https://lucianlabs.dev/uxui-prompt/#447 */",
+			must:   []string{"ERPThemeToggle", "mount", "sync"},
+		},
+		{
+			path:   "/css/tabs-u039.css",
+			header: "/* Lucian UX/UI Prompt #039 · MIT License (c) 2026 Seokwoooo · https://lucianlabs.dev/uxui-prompt/#039 */",
+			must:   []string{".u039-tabs", ".u039-pill", "@media (prefers-reduced-motion: reduce)"},
+		},
+		{
+			path:   "/js/tabs-u039.js",
+			header: "/* Lucian UX/UI Prompt #039 · MIT License (c) 2026 Seokwoooo · https://lucianlabs.dev/uxui-prompt/#039 */",
+			must:   []string{"ERPSlidingTabs", "bind", "sync"},
+		},
+		{
+			path: "/css/tokens.css",
+			must: []string{"#080d0b", "#22c55e", "#15803d", "#eab308", "[data-theme=\"light\"]"},
+		},
+	} {
+		rec := httptest.NewRecorder()
+		router.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, tc.path, nil))
+		if rec.Code != http.StatusOK {
+			t.Fatalf("GET %s expected 200, got %d", tc.path, rec.Code)
+		}
+		assertStrictCSPHeader(t, tc.path, rec.Header())
+		body := rec.Body.String()
+		if tc.header != "" && !strings.HasPrefix(strings.TrimPrefix(body, "\ufeff"), tc.header) {
+			t.Fatalf("%s missing exact Lucian MIT header %q", tc.path, tc.header)
+		}
+		assertNoUnsafeInlineHandlers(t, tc.path, body)
+		for _, tok := range tc.must {
+			if !strings.Contains(body, tok) {
+				t.Fatalf("%s missing required token %q", tc.path, tok)
+			}
+		}
+	}
+
+	// Verify HTML pages wire the new assets cleanly with Strict CSP & versioned URLs.
+	for route, refs := range map[string][]string{
+		"/":                 {"/css/theme-u447.css", "/css/tabs-u039.css", "/js/theme-u447.js", "/js/tabs-u039.js"},
+		"/module-view.html": {"/css/theme-u447.css", "/js/theme-u447.js"},
+	} {
+		rec := httptest.NewRecorder()
+		router.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, route, nil))
+		if rec.Code != http.StatusOK {
+			t.Fatalf("GET %s expected 200, got %d", route, rec.Code)
+		}
+		htmlBody := rec.Body.String()
+		assertExternalScriptsOnly(t, route, htmlBody)
+		for _, ref := range refs {
+			re := regexp.MustCompile(`(?:href|src)="` + regexp.QuoteMeta(ref) + `\?v=[^"]+"`)
+			if !re.MatchString(htmlBody) {
+				t.Fatalf("%s missing versioned asset link %q", route, ref)
+			}
+		}
+	}
+}

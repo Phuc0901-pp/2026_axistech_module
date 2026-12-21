@@ -147,8 +147,8 @@ func TestGUT077_StaticAssetCacheBustingAndBackwardsCompat(t *testing.T) {
 	}
 	appJS := string(appRaw)
 	for _, required := range []string{
-		"const PAGE_SIZE = 20;",
-		"const ACCESS_PAGE_SIZE = 10;",
+		"const PAGE_SIZE = 5;",
+		"const ACCESS_PAGE_SIZE = 5;",
 		"orientationchange",
 		"ERPToasts",
 		"ERPCopyButton",
@@ -249,5 +249,136 @@ func TestGUT078_TokenModuleIframeEmbedAllowedWhileAdminDenied(t *testing.T) {
 	}
 	if strings.Contains(csp, "bad.com") {
 		t.Fatalf("unexpected injected origin in CSP: %q", csp)
+	}
+}
+
+func TestGUT080_CleanSemanticUILabelsAnd5_6_5Pagination(t *testing.T) {
+	router, _ := setupTestRouter(t)
+
+	// 1. Rendered HTML for /, /login, and /module-view.html (via NewRouter) contains ZERO uncertified claim strings.
+	forbiddenClaims := []string{
+		"ISO ",
+		"ISA-101",
+		"chuẩn ISO",
+		"đạt chuẩn",
+		"WGS84 Verified",
+		"ISO PAGE",
+	}
+	for _, path := range []string{"/", "/login", "/module-view.html"} {
+		rec := httptest.NewRecorder()
+		router.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, path, nil))
+		if rec.Code != http.StatusOK {
+			t.Fatalf("GET %s expected 200, got %d", path, rec.Code)
+		}
+		html := rec.Body.String()
+		lowerHTML := strings.ToLower(html)
+		for _, claim := range forbiddenClaims {
+			if strings.Contains(lowerHTML, strings.ToLower(claim)) {
+				t.Fatalf("GET %s rendered HTML must not contain uncertified claim string %q", path, claim)
+			}
+		}
+	}
+
+	// 2. static/index.html contains sidebar tab pager markup and IDs.
+	indexRaw, err := fs.ReadFile(staticFiles, "static/index.html")
+	if err != nil {
+		t.Fatalf("read static/index.html: %v", err)
+	}
+	indexHTML := string(indexRaw)
+	for _, tok := range []string{
+		`class="u417-pager"`,
+		"data-tab-page-prev",
+		"data-tab-page-next",
+		`id="u417TabPageInfo"`,
+	} {
+		if !strings.Contains(indexHTML, tok) {
+			t.Fatalf("static/index.html missing required pager token %q", tok)
+		}
+	}
+
+	// 3. 5 / 6 / 5 pagination constants across app.js, module-view.js, and charts.js.
+	jsTokenChecks := []struct {
+		file   string
+		tokens []string
+	}{
+		{
+			file: "static/js/app.js",
+			tokens: []string{
+				"const PAGE_SIZE = 5;",
+				"const API_MODULE_PAGE_SIZE = 5;",
+				"const ACCESS_PAGE_SIZE = 5;",
+				"const TABS_PER_PAGE = 5;",
+				"const PILLS_PER_PAGE = 5;",
+				"const METRICS_PER_PAGE = 5;",
+				"formatComplianceLabel",
+				"Hiệu năng & Độ tin cậy hệ thống",
+				"Mã hóa & Kiểm soát truy cập",
+				"Kiến trúc tách lớp dịch vụ",
+				"Chuẩn thời gian UTC / UTC+7",
+				"product-card-head",
+				"product-card-badges",
+				"metric-pills-grid-5",
+				"metrics-grid-5",
+				"pill-pager",
+			},
+		},
+		{
+			file: "static/js/module-view.js",
+			tokens: []string{
+				"const PAGE_SIZE = 5;",
+				"const PILLS_PER_PAGE = 5;",
+				"metric-pills-grid-5",
+				"pill-pager",
+			},
+		},
+		{
+			file: "static/js/charts.js",
+			tokens: []string{
+				"const CHARTS_PER_PAGE = 6;",
+			},
+		},
+	}
+	for _, tc := range jsTokenChecks {
+		raw, err := fs.ReadFile(staticFiles, tc.file)
+		if err != nil {
+			t.Fatalf("read %s: %v", tc.file, err)
+		}
+		content := string(raw)
+		for _, tok := range tc.tokens {
+			if !strings.Contains(content, tok) {
+				t.Fatalf("%s missing required pagination constant %q", tc.file, tok)
+			}
+		}
+	}
+
+	// 4. CSS contracts across app.css, sidebar-u417.css, and charts-interactive.css.
+	cssChecks := []struct {
+		file   string
+		tokens []string
+	}{
+		{
+			file:   "static/css/app.css",
+			tokens: []string{".chart-grid-pager", "prefers-reduced-motion"},
+		},
+		{
+			file:   "static/css/sidebar-u417.css",
+			tokens: []string{".u417-pager", "prefers-reduced-motion"},
+		},
+		{
+			file:   "static/css/charts-interactive.css",
+			tokens: []string{".chart-grid-pager", "prefers-reduced-motion"},
+		},
+	}
+	for _, tc := range cssChecks {
+		raw, err := fs.ReadFile(staticFiles, tc.file)
+		if err != nil {
+			t.Fatalf("read %s: %v", tc.file, err)
+		}
+		content := string(raw)
+		for _, tok := range tc.tokens {
+			if !strings.Contains(content, tok) {
+				t.Fatalf("%s missing required CSS token %q", tc.file, tok)
+			}
+		}
 	}
 }

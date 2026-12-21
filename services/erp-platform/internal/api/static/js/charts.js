@@ -1,31 +1,74 @@
 /* Interactive HiDPI Canvas Charts + Soil 3-Depth Profile Renderer */
 window.ERPCharts = (() => {
+  const CHARTS_PER_PAGE = 6;
+  const chartPageMap = new Map();
   const RANGE_MS = {
     "1h": 3600 * 1000,
     "6h": 6 * 3600 * 1000,
     "24h": 24 * 3600 * 1000,
     "7d": 7 * 24 * 3600 * 1000,
+    "30d": 30 * 24 * 3600 * 1000,
   };
   const RANGE_FALLBACK_FRAC = {
     "1h": 0.2,
     "6h": 0.45,
-    "24h": 0.7,
-    "7d": 0.9,
+    "24h": 0.5,
+    "7d": 0.78,
+    "30d": 0.96,
     "all": 1.0,
   };
   const RANGE_BUTTONS = [
-    { key: "1h", label: "1H", title: "Last 1 hour" },
-    { key: "6h", label: "6H", title: "Last 6 hours" },
-    { key: "24h", label: "24H", title: "Last 24 hours" },
-    { key: "7d", label: "7D", title: "Last 7 days" },
-    { key: "all", label: "Tất cả", title: "All points" },
+    { key: "24h", label: "1 ngày", title: "1 ngày gần nhất" },
+    { key: "7d", label: "7 ngày", title: "7 ngày gần nhất" },
+    { key: "30d", label: "1 tháng", title: "1 tháng gần nhất (30 ngày)" },
+    { key: "all", label: "Tất cả", title: "Toàn bộ dữ liệu" },
   ];
 
   const simpleTooltipMap = new WeakMap();
   const realtimeStateMap = new WeakMap();
   const persistedViewMap = new Map();
   const activeRealtimeCanvases = new Set();
+  const reducedMotionQuery = typeof window !== "undefined" && window.matchMedia
+    ? window.matchMedia("(prefers-reduced-motion: reduce)")
+    : null;
   let themeObserverAttached = false;
+  let pulseRafId = 0;
+  let lastPulseDrawMs = 0;
+  let lightboxState = null;
+
+  function prefersReducedMotion() {
+    return Boolean(reducedMotionQuery && reducedMotionQuery.matches);
+  }
+
+  function ensurePulseTicker() {
+    if (pulseRafId || prefersReducedMotion() || typeof requestAnimationFrame !== "function") return;
+    const tick = (nowMs) => {
+      pulseRafId = 0;
+      if (prefersReducedMotion()) return;
+      let hasActive = false;
+      if (!document.hidden && nowMs - lastPulseDrawMs >= 36) {
+        lastPulseDrawMs = nowMs;
+        activeRealtimeCanvases.forEach((cv) => {
+          if (!cv.isConnected) {
+            activeRealtimeCanvases.delete(cv);
+            return;
+          }
+          const st = realtimeStateMap.get(cv);
+          if (!st || !st.opts || !st.lastPointPos || st.isPanning) return;
+          const animatingAxis = st.axisAnim && nowMs < st.axisAnim.endMs;
+          const animatingDelta = st.deltaCallout && nowMs < st.deltaCallout.endMs;
+          if (animatingAxis || animatingDelta || (st.opts.livePulse !== false)) {
+            hasActive = true;
+            drawRealtimeCanvas(cv, st, nowMs);
+          }
+        });
+      } else if (activeRealtimeCanvases.size > 0) {
+        hasActive = true;
+      }
+      if (hasActive) pulseRafId = requestAnimationFrame(tick);
+    };
+    pulseRafId = requestAnimationFrame(tick);
+  }
 
   function escapeHtml(val) {
     return String(val ?? "")
@@ -489,12 +532,207 @@ window.ERPCharts = (() => {
     return clamp(1.5 / (maxLen - 1), 0.02, 1);
   }
 
+  function parseVnDateStart(ymd) {
+    const s = String(ymd || "").trim();
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(s)) return NaN;
+    return Date.parse(`${s}T00:00:00+07:00`);
+  }
+
+  function parseVnDateEnd(ymd) {
+    const s = String(ymd || "").trim();
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(s)) return NaN;
+    return Date.parse(`${s}T23:59:59.999+07:00`);
+  }
+
+  function filterSeriesByDateRange(seriesList, dateStart, dateEnd) {
+    const startMs = parseVnDateStart(dateStart);
+    const endMs = parseVnDateEnd(dateEnd);
+    const hasStart = isFinite(startMs);
+    const hasEnd = isFinite(endMs);
+    if (!hasStart && !hasEnd) {
+      return { filteredSeries: seriesList, dateFilterActive: false };
+    }
+    let minBound = hasStart ? startMs : -Infinity;
+    let maxBound = hasEnd ? endMs : Infinity;
+    if (minBound > maxBound) {
+      const tmp = minBound;
+      minBound = maxBound;
+      maxBound = tmp;
+    }
+    const filteredSeries = seriesList
+      .map((s) => ({
+        ...s,
+        points: (s.points || []).filter((p) => {
+          const ts = parsePointTs(p);
+          return isFinite(ts) && ts >= minBound && ts <= maxBound;
+        }),
+      }))
+      .filter((s) => s.points.length > 0);
+    return { filteredSeries, dateFilterActive: true };
+  }
+
+  function hasExternalStatsContainer(canvas, opts) {
+    if (opts && opts.isLightbox) return false;
+    const compCard = canvas.closest(".component-chart-card");
+    if (compCard && compCard.querySelector(".component-chart-stats")) return true;
+    const card = canvas.closest(".card");
+    if (card && card.querySelector("#apiModuleMetricStats, #standaloneMetricStats")) return true;
+    return false;
+  }
+
+  function ensureLightboxModal() {
+    if (lightboxState && lightboxState.backdrop && lightboxState.backdrop.isConnected) {
+      return lightboxState;
+    }
+    const backdrop = document.createElement("div");
+    backdrop.className = "erp-chart-lightbox";
+    backdrop.setAttribute("role", "dialog");
+    backdrop.setAttribute("aria-modal", "true");
+    backdrop.setAttribute("aria-labelledby", "erpChartLightboxTitle");
+    backdrop.hidden = true;
+
+    const dialog = document.createElement("div");
+    dialog.className = "erp-chart-lightbox-dialog";
+
+    const head = document.createElement("div");
+    head.className = "erp-chart-lightbox-head";
+
+    const titleWrap = document.createElement("div");
+    titleWrap.className = "erp-chart-lightbox-titles";
+    const titleEl = document.createElement("h3");
+    titleEl.id = "erpChartLightboxTitle";
+    titleEl.className = "erp-chart-lightbox-title";
+    const subEl = document.createElement("div");
+    subEl.className = "erp-chart-lightbox-sub kpi-sub";
+    titleWrap.append(titleEl, subEl);
+
+    const closeBtn = document.createElement("button");
+    closeBtn.type = "button";
+    closeBtn.className = "erp-chart-lightbox-close";
+    closeBtn.setAttribute("aria-label", "Đóng biểu đồ phóng to");
+    closeBtn.textContent = "×";
+
+    head.append(titleWrap, closeBtn);
+
+    const body = document.createElement("div");
+    body.className = "erp-chart-lightbox-body chart-wrap";
+
+    const lbCanvas = document.createElement("canvas");
+    lbCanvas.id = "erpChartLightboxCanvas";
+    lbCanvas.className = "erp-canvas erp-chart-lightbox-canvas";
+
+    const lbTooltip = document.createElement("div");
+    lbTooltip.id = "erpChartLightboxTooltip";
+    lbTooltip.className = "chart-tooltip";
+
+    body.append(lbCanvas, lbTooltip);
+    dialog.append(head, body);
+    backdrop.appendChild(dialog);
+    document.body.appendChild(backdrop);
+
+    const closeModal = () => {
+      if (backdrop.hidden) return;
+      backdrop.hidden = true;
+      backdrop.classList.remove("is-open");
+      document.body.style.overflow = lightboxState.prevOverflow || "";
+      if (lightboxState.sourceState && lightboxState.sourceCanvas && lightboxState.sourceCanvas.isConnected) {
+        const lbSt = realtimeStateMap.get(lbCanvas);
+        if (lbSt) {
+          lightboxState.sourceState.startRatio = lbSt.startRatio;
+          lightboxState.sourceState.endRatio = lbSt.endRatio;
+          lightboxState.sourceState.rangeKey = lbSt.rangeKey;
+          lightboxState.sourceState.dateStart = lbSt.dateStart;
+          lightboxState.sourceState.dateEnd = lbSt.dateEnd;
+          lightboxState.sourceState.showMarkers = lbSt.showMarkers;
+          persistState(lightboxState.sourceState);
+          drawRealtimeCanvas(lightboxState.sourceCanvas, lightboxState.sourceState);
+        }
+      }
+      if (lightboxState.lastFocus && typeof lightboxState.lastFocus.focus === "function") {
+        lightboxState.lastFocus.focus();
+      }
+      lightboxState.sourceCanvas = null;
+      lightboxState.sourceState = null;
+    };
+
+    closeBtn.addEventListener("click", closeModal);
+    backdrop.addEventListener("click", (ev) => {
+      if (ev.target === backdrop) closeModal();
+    });
+    document.addEventListener("keydown", (ev) => {
+      if (ev.key === "Escape" && !backdrop.hidden) closeModal();
+    });
+    window.addEventListener("resize", () => {
+      if (!backdrop.hidden) {
+        const lbSt = realtimeStateMap.get(lbCanvas);
+        if (lbSt) drawRealtimeCanvas(lbCanvas, lbSt);
+      }
+    });
+
+    lightboxState = {
+      backdrop,
+      titleEl,
+      subEl,
+      closeBtn,
+      canvas: lbCanvas,
+      tooltip: lbTooltip,
+      close: closeModal,
+      lastFocus: null,
+      prevOverflow: "",
+      sourceCanvas: null,
+      sourceState: null,
+    };
+    return lightboxState;
+  }
+
+  function openLightbox(sourceCanvas, sourceState) {
+    const lb = ensureLightboxModal();
+    lb.lastFocus = document.activeElement;
+    lb.prevOverflow = document.body.style.overflow || "";
+    lb.sourceCanvas = sourceCanvas;
+    lb.sourceState = sourceState;
+
+    const compCard = sourceCanvas.closest(".component-chart-card");
+    const headerTitle = compCard?.querySelector(".component-chart-head strong, .component-chart-head [style*='font-weight:600']");
+    const titleText = sourceState.opts?.title || headerTitle?.textContent?.trim() || "Biểu đồ chi tiết";
+    const subText = sourceState.opts?.subtitle || "";
+    lb.titleEl.textContent = titleText;
+    lb.subEl.textContent = subText;
+    lb.subEl.style.display = subText ? "" : "none";
+
+    lb.backdrop.hidden = false;
+    lb.backdrop.classList.add("is-open");
+    document.body.style.overflow = "hidden";
+
+    const lbOpts = {
+      ...sourceState.opts,
+      height: Math.min(440, Math.max(260, Math.round(window.innerHeight * 0.56))),
+      isLightbox: true,
+      onWindowStats: null,
+      stateKey: `${sourceState.stateKey || "chart"}::lightbox`,
+    };
+    renderRealtimeSeries(lb.canvas, lb.tooltip, lbOpts);
+    const lbSt = realtimeStateMap.get(lb.canvas);
+    if (lbSt) {
+      lbSt.startRatio = sourceState.startRatio;
+      lbSt.endRatio = sourceState.endRatio;
+      lbSt.rangeKey = sourceState.rangeKey;
+      lbSt.dateStart = sourceState.dateStart || "";
+      lbSt.dateEnd = sourceState.dateEnd || "";
+      lbSt.showMarkers = sourceState.showMarkers;
+      drawRealtimeCanvas(lb.canvas, lbSt);
+    }
+    lb.closeBtn.focus();
+  }
+
   function persistState(state) {
     if (!state || !state.stateKey) return;
     persistedViewMap.set(state.stateKey, {
       startRatio: state.startRatio,
       endRatio: state.endRatio,
       rangeKey: state.rangeKey,
+      dateStart: state.dateStart || "",
+      dateEnd: state.dateEnd || "",
       showMarkers: state.showMarkers,
     });
   }
@@ -509,6 +747,9 @@ window.ERPCharts = (() => {
         startRatio: saved ? saved.startRatio : 0,
         endRatio: saved ? saved.endRatio : 1,
         rangeKey: saved ? saved.rangeKey : "all",
+        dateStart: saved ? (saved.dateStart || "") : "",
+        dateEnd: saved ? (saved.dateEnd || "") : "",
+        lastExternalDate: "",
         showMarkers: saved ? saved.showMarkers : true,
         opts,
         tooltip: null,
@@ -533,8 +774,14 @@ window.ERPCharts = (() => {
           state.startRatio = saved.startRatio;
           state.endRatio = saved.endRatio;
           state.rangeKey = saved.rangeKey;
+          state.dateStart = saved.dateStart || "";
+          state.dateEnd = saved.dateEnd || "";
           state.showMarkers = saved.showMarkers;
+        } else {
+          state.dateStart = "";
+          state.dateEnd = "";
         }
+        state.lastExternalDate = "";
       }
       state.opts = opts;
     }
@@ -598,6 +845,8 @@ window.ERPCharts = (() => {
         const seriesList = Array.isArray(state.opts?.series)
           ? state.opts.series.filter((s) => Array.isArray(s.points) && s.points.length > 0)
           : [];
+        state.dateStart = "";
+        state.dateEnd = "";
         const { startRatio, endRatio } = computeRangeRatios(seriesList, rb.key);
         state.rangeKey = rb.key;
         state.startRatio = startRatio;
@@ -607,6 +856,61 @@ window.ERPCharts = (() => {
       });
       rangeGroup.appendChild(btn);
     });
+
+    const dateGroup = document.createElement("div");
+    dateGroup.className = "erp-chart-group erp-chart-daterange";
+
+    const startInput = document.createElement("input");
+    startInput.type = "date";
+    startInput.className = "erp-chart-date";
+    startInput.setAttribute("data-date-start", "");
+    startInput.setAttribute("aria-label", "Từ ngày");
+    startInput.title = "Từ ngày (UTC+7)";
+
+    const sepSpan = document.createElement("span");
+    sepSpan.className = "erp-chart-daterange-sep";
+    sepSpan.setAttribute("aria-hidden", "true");
+    sepSpan.textContent = "→";
+
+    const endInput = document.createElement("input");
+    endInput.type = "date";
+    endInput.className = "erp-chart-date";
+    endInput.setAttribute("data-date-end", "");
+    endInput.setAttribute("aria-label", "Đến ngày");
+    endInput.title = "Đến ngày (UTC+7)";
+
+    const clearDateBtn = document.createElement("button");
+    clearDateBtn.type = "button";
+    clearDateBtn.className = "erp-chart-btn erp-chart-date-clear";
+    clearDateBtn.dataset.action = "clear-dates";
+    clearDateBtn.title = "Xóa khoảng ngày";
+    clearDateBtn.setAttribute("aria-label", "Xóa khoảng ngày");
+    clearDateBtn.textContent = "×";
+    clearDateBtn.hidden = true;
+
+    const onDateChange = () => {
+      state.dateStart = startInput.value || "";
+      state.dateEnd = endInput.value || "";
+      state.rangeKey = (state.dateStart || state.dateEnd) ? "daterange" : "all";
+      state.startRatio = 0;
+      state.endRatio = 1;
+      persistState(state);
+      drawRealtimeCanvas(canvas, state);
+    };
+    startInput.addEventListener("change", onDateChange);
+    endInput.addEventListener("change", onDateChange);
+    clearDateBtn.addEventListener("click", () => {
+      state.dateStart = "";
+      state.dateEnd = "";
+      state.rangeKey = "all";
+      state.startRatio = 0;
+      state.endRatio = 1;
+      startInput.value = "";
+      endInput.value = "";
+      persistState(state);
+      drawRealtimeCanvas(canvas, state);
+    });
+    dateGroup.append(startInput, sepSpan, endInput, clearDateBtn);
 
     const zoomGroup = document.createElement("div");
     zoomGroup.className = "erp-chart-group erp-chart-zoom";
@@ -637,6 +941,8 @@ window.ERPCharts = (() => {
       state.startRatio = 0;
       state.endRatio = 1;
       state.rangeKey = "all";
+      state.dateStart = "";
+      state.dateEnd = "";
       persistState(state);
       drawRealtimeCanvas(canvas, state);
     });
@@ -647,6 +953,11 @@ window.ERPCharts = (() => {
     });
 
     zoomGroup.append(zoomInBtn, zoomOutBtn, resetBtn, markerBtn);
+    if (!state.opts?.isLightbox) {
+      const expandBtn = mkActionBtn("expand", "⛶ Phóng to", "Phóng to biểu đồ", "is-expand-btn");
+      expandBtn.addEventListener("click", () => openLightbox(canvas, state));
+      zoomGroup.appendChild(expandBtn);
+    }
 
     const statsEl = document.createElement("div");
     statsEl.className = "erp-chart-stats";
@@ -656,7 +967,11 @@ window.ERPCharts = (() => {
       `<span class="erp-chart-stat erp-chart-stat-max">Max <strong data-stat="max">-</strong></span>` +
       `<span class="erp-chart-stat erp-chart-stat-pts"><strong data-stat="pts">0/0</strong> pts</span>`;
 
-    controlsEl.append(rangeGroup, zoomGroup, statsEl);
+    const hideDupStats = hasExternalStatsContainer(canvas, state.opts);
+    statsEl.hidden = hideDupStats;
+    if (hideDupStats) statsEl.style.display = "none";
+
+    controlsEl.append(rangeGroup, dateGroup, zoomGroup, statsEl);
 
     const windowEl = document.createElement("div");
     windowEl.className = "erp-chart-window";
@@ -740,6 +1055,16 @@ window.ERPCharts = (() => {
         nearest.items
           .map((it) => {
             const col = safeColor(it.color, "#38bdf8");
+            if (it.windDirDeg != null && isFinite(it.windDirDeg)) {
+              const info = window.ERPIcons && window.ERPIcons.windDirectionInfo
+                ? window.ERPIcons.windDirectionInfo(it.windDirDeg)
+                : { deg: Math.round(((it.windDirDeg % 360) + 360) % 360), cardinal: "-", labelVi: "" };
+              let html = `<div style="display:flex;justify-content:space-between;gap:12px;"><span style="color:${col}">● Hướng gió</span><b class="tabular-nums">${info.deg}° (${escapeHtml(info.cardinal)}${info.labelVi ? ` · ${escapeHtml(info.labelVi)}` : ""})</b></div>`;
+              if (it.windSpeed != null && isFinite(it.windSpeed)) {
+                html += `<div style="display:flex;justify-content:space-between;gap:12px;"><span style="color:${theme.accent}">● Tốc độ gió</span><b class="tabular-nums">${it.windSpeed.toFixed(1)} km/h</b></div>`;
+              }
+              return html;
+            }
             const valText = isFinite(it.val) ? it.val.toFixed(2) : "-";
             return `<div style="display:flex;justify-content:space-between;gap:12px;"><span style="color:${col}">● ${escapeHtml(it.label)}</span><b class="tabular-nums">${escapeHtml(valText)} ${escapeHtml(it.unit)}</b></div>`;
           })
@@ -860,10 +1185,18 @@ window.ERPCharts = (() => {
     canvas.classList.toggle("is-zoomed", isZoomed);
 
     if (state.controlsEl) {
-      state.controlsEl.style.display = stats.total > 0 ? "" : "none";
+      const hasRawSeries = Boolean(stats.hasRawSeries || stats.total > 0 || state.dateStart || state.dateEnd);
+      state.controlsEl.style.display = hasRawSeries ? "" : "none";
       state.controlsEl.querySelectorAll("[data-range]").forEach((btn) => {
         btn.classList.toggle("is-active", btn.dataset.range === state.rangeKey);
       });
+      const startInput = state.controlsEl.querySelector("[data-date-start]");
+      const endInput = state.controlsEl.querySelector("[data-date-end]");
+      const clearDateBtn = state.controlsEl.querySelector('[data-action="clear-dates"]');
+      if (startInput && document.activeElement !== startInput) startInput.value = state.dateStart || "";
+      if (endInput && document.activeElement !== endInput) endInput.value = state.dateEnd || "";
+      if (clearDateBtn) clearDateBtn.hidden = !(state.dateStart || state.dateEnd);
+
       const zoomInBtn = state.controlsEl.querySelector('[data-action="zoom-in"]');
       const zoomOutBtn = state.controlsEl.querySelector('[data-action="zoom-out"]');
       const resetBtn = state.controlsEl.querySelector('[data-action="reset"]');
@@ -871,10 +1204,17 @@ window.ERPCharts = (() => {
 
       if (zoomInBtn) zoomInBtn.disabled = stats.total <= 2 || span <= minSpan + 0.001;
       if (zoomOutBtn) zoomOutBtn.disabled = !isZoomed;
-      if (resetBtn) resetBtn.disabled = !isZoomed;
+      if (resetBtn) resetBtn.disabled = !isZoomed && !(state.dateStart || state.dateEnd);
       if (markerBtn) {
         markerBtn.classList.toggle("is-active", state.showMarkers);
         markerBtn.setAttribute("aria-pressed", state.showMarkers ? "true" : "false");
+      }
+
+      const inlineStats = state.controlsEl.querySelector(".erp-chart-stats");
+      if (inlineStats) {
+        const hideDup = hasExternalStatsContainer(canvas, state.opts);
+        inlineStats.hidden = hideDup;
+        inlineStats.style.display = hideDup ? "none" : "";
       }
 
       const suffix = unitStr ? ` ${unitStr}` : "";
@@ -949,16 +1289,17 @@ window.ERPCharts = (() => {
     }
   }
 
-  function drawRealtimeCanvas(canvas, state) {
+  function drawRealtimeCanvas(canvas, state, frameMs = 0) {
+    const nowMs = frameMs || (typeof performance !== "undefined" ? performance.now() : Date.now());
     const opts = state.opts || {};
     const theme = getThemePalette(canvas);
-    const seriesList = Array.isArray(opts.series)
+    const rawSeriesList = Array.isArray(opts.series)
       ? opts.series.filter((s) => Array.isArray(s.points) && s.points.length > 0)
       : [];
     const { ctx, w, h } = setupCanvas(canvas, opts.height || 240);
     ctx.clearRect(0, 0, w, h);
 
-    if (!seriesList.length) {
+    if (!rawSeriesList.length) {
       ctx.fillStyle = theme.muted;
       ctx.font = "13px system-ui";
       ctx.fillText(opts.emptyText || "Waiting for live telemetry points...", 18, Math.max(40, h / 2));
@@ -969,10 +1310,38 @@ window.ERPCharts = (() => {
       updateInteractiveChrome(
         canvas,
         state,
-        { min: 0, max: 0, avg: 0, count: 0, visiblePts: 0, total: 0, seriesCount: 0 },
+        { min: 0, max: 0, avg: 0, count: 0, visiblePts: 0, total: 0, seriesCount: 0, hasRawSeries: false },
         opts.unit || "",
         "",
         ""
+      );
+      return;
+    }
+
+    const { filteredSeries: seriesList, dateFilterActive } = filterSeriesByDateRange(
+      rawSeriesList,
+      state.dateStart,
+      state.dateEnd
+    );
+    if (!seriesList.length) {
+      ctx.fillStyle = theme.muted;
+      ctx.font = "13px system-ui";
+      ctx.fillText(
+        dateFilterActive ? "Không có dữ liệu trong khoảng ngày đã chọn" : (opts.emptyText || "Waiting for live telemetry points..."),
+        18,
+        Math.max(40, h / 2)
+      );
+      state.columns = [];
+      state.maxLen = 0;
+      state.geometry = null;
+      if (state.tooltip) state.tooltip.style.display = "none";
+      updateInteractiveChrome(
+        canvas,
+        state,
+        { min: 0, max: 0, avg: 0, count: 0, visiblePts: 0, total: 0, seriesCount: 0, hasRawSeries: true },
+        opts.unit || "",
+        state.dateStart || "",
+        state.dateEnd || ""
       );
       return;
     }
@@ -1011,6 +1380,64 @@ window.ERPCharts = (() => {
       return { ...s, visiblePoints: s.points.slice(sIdx, eIdx + 1) };
     });
 
+    const isWindDir = opts.chartType === "wind_direction";
+    const speedLookup = isWindDir && Array.isArray(opts.windSpeedPoints) ? opts.windSpeedPoints : [];
+    const matchSpeedForPoint = (pt, idx, total) => {
+      if (!speedLookup.length) return null;
+      const pTs = parsePointTs(pt);
+      if (isFinite(pTs)) {
+        let best = null;
+        let bestDiff = 2 * 3600 * 1000;
+        for (let i = 0; i < speedLookup.length; i++) {
+          const sp = speedLookup[i];
+          const sTs = parsePointTs(sp);
+          if (!isFinite(sTs)) continue;
+          const diff = Math.abs(sTs - pTs);
+          if (diff < bestDiff) {
+            bestDiff = diff;
+            best = sp;
+          }
+        }
+        if (best && isFinite(Number(best.v))) return Number(best.v);
+      }
+      if (speedLookup.length === total && isFinite(Number(speedLookup[idx]?.v))) {
+        return Number(speedLookup[idx].v);
+      }
+      const mappedIdx = Math.round((idx / Math.max(1, total - 1)) * (speedLookup.length - 1));
+      const v = Number(speedLookup[mappedIdx]?.v);
+      return isFinite(v) ? v : null;
+    };
+    const windPlotMode = isWindDir && speedLookup.length > 0;
+    const rawPrimary = slicedSeries[0].visiblePoints;
+    const windJoined = windPlotMode
+      ? rawPrimary.map((pt, idx) => ({
+          ...pt,
+          dirDeg: Number(pt.v),
+          windSpeed: matchSpeedForPoint(pt, idx, rawPrimary.length),
+        }))
+      : [];
+    const windHasSpeed = windPlotMode && windJoined.some((p) => p.windSpeed != null && isFinite(p.windSpeed));
+    const effectiveSliced = windHasSpeed
+      ? [{
+          ...slicedSeries[0],
+          label: "Tốc độ gió",
+          unit: "km/h",
+          color: "#38bdf8",
+          visiblePoints: windJoined.map((p) => ({
+            t: p.t,
+            ts: p.ts,
+            v: p.windSpeed != null && isFinite(p.windSpeed) ? p.windSpeed : 0,
+            dirDeg: p.dirDeg,
+            windSpeed: p.windSpeed,
+          })),
+        }]
+      : (isWindDir
+          ? [{
+              ...slicedSeries[0],
+              visiblePoints: rawPrimary.map((p) => ({ ...p, dirDeg: Number(p.v), windSpeed: null })),
+            }]
+          : slicedSeries);
+
     const palette = ["#38bdf8", "#22c55e", "#f59e0b", "#a78bfa", "#fb7185", "#14b8a6"];
     let rawMin = Infinity;
     let rawMax = -Infinity;
@@ -1018,7 +1445,7 @@ window.ERPCharts = (() => {
     let valCount = 0;
     let visMaxLen = 0;
 
-    slicedSeries.forEach((s) => {
+    effectiveSliced.forEach((s) => {
       visMaxLen = Math.max(visMaxLen, s.visiblePoints.length);
       s.visiblePoints.forEach((pt) => {
         const v = Number(pt.v);
@@ -1036,18 +1463,55 @@ window.ERPCharts = (() => {
     const statMax = hasFinite ? rawMax : 0;
     const statAvg = hasFinite ? valSum / valCount : 0;
 
-    let yMin = hasFinite ? rawMin : 0;
-    let yMax = hasFinite ? rawMax : 100;
-    if (Math.abs(yMax - yMin) < 0.001) {
-      yMin -= 1;
-      yMax += 1;
+    let targetYMin = hasFinite ? rawMin : 0;
+    let targetYMax = hasFinite ? rawMax : (isWindDir && !windHasSpeed ? 360 : 100);
+    if (isWindDir && !windHasSpeed) {
+      targetYMin = 0;
+      targetYMax = 360;
+    } else if (windHasSpeed) {
+      targetYMin = 0;
+      targetYMax = Math.max(4, rawMax * 1.25);
+    } else if (Math.abs(targetYMax - targetYMin) < 0.001) {
+      targetYMin -= 1;
+      targetYMax += 1;
     } else {
-      const spanPad = (yMax - yMin) * 0.14;
-      yMin -= spanPad;
-      yMax += spanPad;
+      const spanPad = (targetYMax - targetYMin) * 0.14;
+      targetYMin -= spanPad;
+      targetYMax += spanPad;
     }
 
-    const padL = 50, padR = 20, padT = 34, padB = 30;
+    // Dynamic Axis Scaling (350ms ease-out normal, 180ms high-freq)
+    let yMin = targetYMin;
+    let yMax = targetYMax;
+    if (!prefersReducedMotion() && hasFinite && !isWindDir) {
+      if (!state.axisAnim) {
+        state.axisAnim = { fromMin: targetYMin, fromMax: targetYMax, toMin: targetYMin, toMax: targetYMax, startMs: nowMs, endMs: nowMs, curMin: targetYMin, curMax: targetYMax };
+      } else if (Math.abs(targetYMin - state.axisAnim.toMin) > 1e-4 || Math.abs(targetYMax - state.axisAnim.toMax) > 1e-4) {
+        const dtPrev = nowMs - (state.lastUpdateMs || nowMs);
+        const dur = dtPrev > 0 && dtPrev < 2000 ? 180 : 350;
+        state.axisAnim = {
+          fromMin: state.axisAnim.curMin ?? targetYMin,
+          fromMax: state.axisAnim.curMax ?? targetYMax,
+          toMin: targetYMin,
+          toMax: targetYMax,
+          startMs: nowMs,
+          endMs: nowMs + dur,
+          curMin: state.axisAnim.curMin ?? targetYMin,
+          curMax: state.axisAnim.curMax ?? targetYMax,
+        };
+        state.lastUpdateMs = nowMs;
+      }
+      if (nowMs < state.axisAnim.endMs) {
+        const p = clamp((nowMs - state.axisAnim.startMs) / Math.max(1, state.axisAnim.endMs - state.axisAnim.startMs), 0, 1);
+        const eased = 1 - Math.pow(1 - p, 3);
+        yMin = state.axisAnim.fromMin + (state.axisAnim.toMin - state.axisAnim.fromMin) * eased;
+        yMax = state.axisAnim.fromMax + (state.axisAnim.toMax - state.axisAnim.fromMax) * eased;
+      }
+      state.axisAnim.curMin = yMin;
+      state.axisAnim.curMax = yMax;
+    }
+
+    const padL = 50, padR = isWindDir ? 48 : 20, padT = isWindDir ? 42 : 34, padB = isWindDir ? 40 : 30;
     const cw = Math.max(40, w - padL - padR);
     const ch = Math.max(40, h - padT - padB);
     state.geometry = { padL, padR, padT, padB, cw, ch, w, h };
@@ -1067,11 +1531,11 @@ window.ERPCharts = (() => {
       const labelVal = yMax - (g / 4) * (yMax - yMin);
       ctx.fillStyle = theme.muted;
       ctx.font = "11px system-ui";
-      ctx.fillText(`${labelVal.toFixed(1)}`, 6, y + 4);
+      ctx.fillText(isWindDir && !windHasSpeed ? `${Math.round(labelVal)}°` : `${labelVal.toFixed(1)}`, 6, y + 4);
     }
     ctx.restore();
 
-    const refPoints = slicedSeries[0].visiblePoints;
+    const refPoints = effectiveSliced[0].visiblePoints;
     const refLabels = refPoints.map((p) => p.t || "");
     const xOf = (idx, count = visMaxLen) => {
       if (count <= 1) return padL + cw / 2;
@@ -1086,7 +1550,21 @@ window.ERPCharts = (() => {
         ctx.fillStyle = theme.muted;
         ctx.font = "10px system-ui";
         const px = xOf(idx, refLabels.length);
-        ctx.fillText(String(lbl).slice(-8), Math.min(w - 48, Math.max(padL, px - 22)), h - 8);
+        const tx = Math.min(w - 50, Math.max(padL, px - 20));
+        if (isWindDir) {
+          const degVal = refPoints[idx]?.dirDeg;
+          const card = window.ERPIcons && window.ERPIcons.windDirectionInfo
+            ? window.ERPIcons.windDirectionInfo(degVal).cardinal
+            : "-";
+          ctx.fillStyle = theme.textSoft;
+          ctx.font = "700 10px system-ui";
+          ctx.fillText(card, Math.min(w - 30, Math.max(padL, px - 8)), h - 22);
+          ctx.fillStyle = theme.muted;
+          ctx.font = "9px system-ui";
+          ctx.fillText(String(lbl).slice(-5), Math.min(w - 34, Math.max(padL, px - 14)), h - 9);
+        } else {
+          ctx.fillText(String(lbl).slice(-8), tx, h - 8);
+        }
       }
     });
 
@@ -1109,11 +1587,72 @@ window.ERPCharts = (() => {
       });
     };
 
+    const drawWindArrow = (cx, cy, deg, isLatest, arrowColor) => {
+      if (!isFinite(deg)) return;
+      ctx.save();
+      ctx.translate(cx, cy);
+      ctx.rotate((deg * Math.PI) / 180);
+      if (isLatest) {
+        ctx.fillStyle = theme.accent;
+        drawRoundedPill(ctx, -10, -10, 20, 20, 5, theme.accent, theme.surface);
+        ctx.strokeStyle = "#ffffff";
+        ctx.lineWidth = 2;
+      } else {
+        ctx.strokeStyle = arrowColor;
+        ctx.lineWidth = 1.6;
+      }
+      ctx.beginPath();
+      ctx.moveTo(0, 5);
+      ctx.lineTo(0, -5);
+      ctx.moveTo(-3.5, -1.5);
+      ctx.lineTo(0, -5.5);
+      ctx.lineTo(3.5, -1.5);
+      ctx.stroke();
+      ctx.restore();
+    };
+
+    const drawCompassRose = () => {
+      const rx = w - 24;
+      const ry = 22;
+      const rad = 14;
+      ctx.save();
+      ctx.strokeStyle = theme.border;
+      ctx.fillStyle = theme.tagBg;
+      ctx.lineWidth = 1.2;
+      ctx.beginPath();
+      ctx.arc(rx, ry, rad, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      ctx.font = "700 7px system-ui";
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.fillStyle = theme.danger;
+      ctx.fillText("N", rx, ry - rad + 4);
+      ctx.fillStyle = theme.muted;
+      ctx.fillText("S", rx, ry + rad - 4);
+      ctx.fillText("E", rx + rad - 4, ry);
+      ctx.fillText("W", rx - rad + 4, ry);
+      const lastDeg = refPoints.length ? Number(refPoints[refPoints.length - 1].dirDeg) : NaN;
+      if (isFinite(lastDeg)) {
+        ctx.translate(rx, ry);
+        ctx.rotate((lastDeg * Math.PI) / 180);
+        ctx.fillStyle = theme.accent;
+        ctx.beginPath();
+        ctx.moveTo(0, -7);
+        ctx.lineTo(2.5, 2);
+        ctx.lineTo(0, 0);
+        ctx.lineTo(-2.5, 2);
+        ctx.closePath();
+        ctx.fill();
+      }
+      ctx.restore();
+    };
+
     const columns = [];
     let minMarker = null;
     let maxMarker = null;
 
-    slicedSeries.forEach((s, si) => {
+    effectiveSliced.forEach((s, si) => {
       const color = safeColor(s.color || palette[si % palette.length], palette[si % palette.length]);
       const pts = s.visiblePoints;
       if (!pts.length) return;
@@ -1168,28 +1707,107 @@ window.ERPCharts = (() => {
       pts.forEach((pt, idx) => {
         const px = xOf(idx, pts.length);
         if (!columns[idx]) columns[idx] = { x: px, time: pt.t || `#${idx + 1}`, items: [] };
-        columns[idx].items.push({ label: s.label, val: Number(pt.v), unit: s.unit || "", color });
+        columns[idx].items.push(isWindDir
+          ? { label: s.label, val: Number(pt.v), unit: s.unit || "", color, windDirDeg: pt.dirDeg, windSpeed: pt.windSpeed }
+          : { label: s.label, val: Number(pt.v), unit: s.unit || "", color });
       });
       ctx.stroke();
 
       const dotRadius = pts.length > 80 ? 1.4 : 2.3;
+      const arrowStep = Math.max(1, Math.ceil(pts.length / (w < 460 ? 10 : 22)));
       pts.forEach((pt, idx) => {
         const px = xOf(idx, pts.length);
         const py = yOf(Number(pt.v));
         const isLast = idx === pts.length - 1;
-        ctx.fillStyle = isLast ? theme.surface : color;
-        ctx.beginPath();
-        ctx.arc(px, py, isLast ? 4.2 : dotRadius, 0, Math.PI * 2);
-        ctx.fill();
-        if (isLast) {
-          ctx.strokeStyle = color;
-          ctx.lineWidth = 2;
-          ctx.stroke();
+        if (isWindDir) {
+          if (idx % arrowStep === 0 || isLast) {
+            drawWindArrow(px, py - (isLast ? 12 : 10), Number(pt.dirDeg), isLast, theme.ok);
+          }
+          ctx.fillStyle = isLast ? theme.surface : color;
+          ctx.beginPath();
+          ctx.arc(px, py, isLast ? 4 : dotRadius, 0, Math.PI * 2);
+          ctx.fill();
+          if (isLast) {
+            ctx.strokeStyle = color;
+            ctx.lineWidth = 2;
+            ctx.stroke();
+          }
+        } else {
+          ctx.fillStyle = isLast ? theme.surface : color;
+          ctx.beginPath();
+          ctx.arc(px, py, isLast ? 4.2 : dotRadius, 0, Math.PI * 2);
+          ctx.fill();
+          if (isLast) {
+            ctx.strokeStyle = color;
+            ctx.lineWidth = 2;
+            ctx.stroke();
+          }
         }
       });
     });
 
-    const unitStr = opts.unit || seriesList[0]?.unit || "";
+    if (isWindDir) drawCompassRose();
+
+    // Track latest point position for Live Pulse Dot & Floating Delta Callout
+    const primaryPts = effectiveSliced[0]?.visiblePoints || [];
+    const lastPt = primaryPts.length ? primaryPts[primaryPts.length - 1] : null;
+    if (lastPt && isFinite(Number(lastPt.v))) {
+      const lxPt = xOf(primaryPts.length - 1, primaryPts.length);
+      const lyPt = yOf(Number(lastPt.v));
+      const lastColor = safeColor(effectiveSliced[0].color || "#38bdf8", "#38bdf8");
+      const lastKey = `${lastPt.ts || lastPt.t || primaryPts.length}`;
+      const lastVal = Number(lastPt.v);
+      state.lastPointPos = { x: lxPt, y: lyPt, color: lastColor };
+      if (state.prevLatest && state.prevLatest.stateKey === state.stateKey) {
+        const diff = lastVal - state.prevLatest.val;
+        if ((lastKey !== state.prevLatest.key || Math.abs(diff) > 1e-4) && Math.abs(diff) > 1e-4 && !prefersReducedMotion()) {
+          const pct = Math.abs(state.prevLatest.val) > 1e-6 ? (diff / Math.abs(state.prevLatest.val)) * 100 : 0;
+          const sign = diff > 0 ? "+" : "";
+          const label = Math.abs(pct) >= 0.1
+            ? `${sign}${formatStatNum(diff)} (${sign}${pct.toFixed(1)}%)`
+            : `${sign}${formatStatNum(diff)}`;
+          state.deltaCallout = { label, positive: diff >= 0, startMs: nowMs, endMs: nowMs + 1300 };
+        }
+      }
+      state.prevLatest = { stateKey: state.stateKey, key: lastKey, val: lastVal };
+
+      // Live Pulse Dot (concentric ripple around rightmost data point)
+      if (!prefersReducedMotion() && opts.livePulse !== false) {
+        const phase = (nowMs % 1800) / 1800;
+        const rPulse = 4 + phase * 11;
+        const alpha = (1 - phase) * 0.65;
+        ctx.save();
+        ctx.strokeStyle = lastColor;
+        ctx.globalAlpha = alpha;
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.arc(lxPt, lyPt, rPulse, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.restore();
+      }
+
+      // Floating Delta Callout (+X / +Y%)
+      if (state.deltaCallout && nowMs < state.deltaCallout.endMs && !prefersReducedMotion()) {
+        const dp = clamp((nowMs - state.deltaCallout.startMs) / 1300, 0, 1);
+        const fade = dp < 0.2 ? dp / 0.2 : 1 - (dp - 0.2) / 0.8;
+        const driftY = dp * 16;
+        ctx.save();
+        ctx.globalAlpha = Math.max(0, fade);
+        ctx.font = "700 10px system-ui";
+        const dw = Math.ceil(ctx.measureText(state.deltaCallout.label).width) + 12;
+        const dx = clamp(lxPt - dw / 2, padL + 2, w - padR - dw - 2);
+        const dy = clamp(lyPt - 28 - driftY, padT + 2, padT + ch - 20);
+        const dCol = state.deltaCallout.positive ? theme.ok : theme.danger;
+        drawRoundedPill(ctx, dx, dy, dw, 17, 5, theme.tagBg, dCol);
+        ctx.fillStyle = dCol;
+        ctx.fillText(state.deltaCallout.label, dx + 6, dy + 12);
+        ctx.restore();
+      }
+    } else {
+      state.lastPointPos = null;
+    }
+
+    const unitStr = windHasSpeed ? "km/h" : (opts.unit || seriesList[0]?.unit || "");
 
     // Draw Dynamic Avg Dashed Reference Line + Min/Max Markers
     if (state.showMarkers && hasFinite) {
@@ -1284,38 +1902,60 @@ window.ERPCharts = (() => {
 
     // Legend
     let lx = padL;
-    seriesList.slice(0, 5).forEach((s, si) => {
-      const color = safeColor(s.color || palette[si % palette.length], palette[si % palette.length]);
-      const txt = `${s.label}${s.unit ? ` (${s.unit})` : ""}`;
-      if (lx + 30 > w - padR) return;
-      ctx.fillStyle = color;
-      ctx.fillRect(lx, 10, 10, 10);
-      ctx.fillStyle = theme.textSoft;
-      ctx.font = "11px system-ui";
-      ctx.fillText(txt, lx + 14, 19);
-      lx += Math.min(180, txt.length * 6.5 + 26);
-    });
+    if (isWindDir) {
+      const legendItems = windHasSpeed
+        ? [
+            { color: "#38bdf8", text: "Tốc độ gió (km/h)" },
+            { color: theme.ok, text: "Hướng gió" },
+          ]
+        : [{ color: theme.ok, text: "Hướng gió (°)" }];
+      legendItems.forEach((it) => {
+        ctx.font = "11px system-ui";
+        const tw = Math.ceil(ctx.measureText(it.text).width);
+        if (lx + 14 + tw > w - 48) return;
+        ctx.fillStyle = it.color;
+        ctx.fillRect(lx, 12, 10, 10);
+        ctx.fillStyle = theme.textSoft;
+        ctx.fillText(it.text, lx + 14, 21);
+        lx += 14 + tw + 14;
+      });
+    } else {
+      seriesList.slice(0, 5).forEach((s, si) => {
+        const color = safeColor(s.color || palette[si % palette.length], palette[si % palette.length]);
+        const txt = `${s.label}${s.unit ? ` (${s.unit})` : ""}`;
+        if (lx + 30 > w - padR) return;
+        ctx.fillStyle = color;
+        ctx.fillRect(lx, 10, 10, 10);
+        ctx.fillStyle = theme.textSoft;
+        ctx.font = "11px system-ui";
+        ctx.fillText(txt, lx + 14, 19);
+        lx += Math.min(180, txt.length * 6.5 + 26);
+      });
+    }
 
     state.columns = columns.filter(Boolean);
 
     const firstLbl = refLabels.length ? String(refLabels[0]).slice(-8) : "";
     const lastLbl = refLabels.length ? String(refLabels[refLabels.length - 1]).slice(-8) : "";
-    updateInteractiveChrome(
-      canvas,
-      state,
-      {
-        min: statMin,
-        max: statMax,
-        avg: statAvg,
-        count: valCount,
-        visiblePts: visMaxLen,
-        total: totalLen,
-        seriesCount: seriesList.length,
-      },
-      unitStr,
-      firstLbl,
-      lastLbl
-    );
+    // Avoid rewriting DOM chrome/stats inside 30fps rAF pulse ticks (prevents table/card jitter)
+    if (!frameMs) {
+      updateInteractiveChrome(
+        canvas,
+        state,
+        {
+          min: statMin,
+          max: statMax,
+          avg: statAvg,
+          count: valCount,
+          visiblePts: visMaxLen,
+          total: totalLen,
+          seriesCount: seriesList.length,
+        },
+        unitStr,
+        firstLbl,
+        lastLbl
+      );
+    }
   }
 
   function renderRealtimeSeries(canvas, tooltip, opts = {}) {
@@ -1323,10 +1963,23 @@ window.ERPCharts = (() => {
     ensureThemeObserver();
     activeRealtimeCanvases.add(canvas);
     const state = getOrCreateState(canvas, opts);
+    if (opts && opts.externalDateFilter !== undefined) {
+      const extDate = String(opts.externalDateFilter || "").trim();
+      if (extDate !== (state.lastExternalDate || "")) {
+        state.lastExternalDate = extDate;
+        state.dateStart = extDate;
+        state.dateEnd = extDate;
+        state.rangeKey = extDate ? "daterange" : "all";
+        state.startRatio = 0;
+        state.endRatio = 1;
+        persistState(state);
+      }
+    }
     state.tooltip = tooltip || null;
     buildControlsDom(canvas, state);
     bindCanvasInteractions(canvas, state);
     drawRealtimeCanvas(canvas, state);
+    ensurePulseTicker();
   }
 
   function renderComponentChartsGrid(containerEl, specs = []) {
@@ -1345,8 +1998,20 @@ window.ERPCharts = (() => {
     if (!isFinite(focusIdx) || focusIdx < 0 || focusIdx >= validSpecs.length) focusIdx = 0;
     containerEl.dataset.focusIdx = String(focusIdx);
 
+    const totalChartPages = Math.max(1, Math.ceil(validSpecs.length / CHARTS_PER_PAGE));
+    const pageKey = containerEl.id || "";
+    const storedPage = pageKey && chartPageMap.has(pageKey) ? chartPageMap.get(pageKey) : Number(containerEl.dataset.chartPage || 1);
+    let chartPage = Math.floor(Number(storedPage) || 1);
+    if (chartPage < 1) chartPage = 1;
+    if (chartPage > totalChartPages) chartPage = totalChartPages;
+    containerEl.dataset.chartPage = String(chartPage);
+    if (pageKey) chartPageMap.set(pageKey, chartPage);
+
+    const pageStart = (chartPage - 1) * CHARTS_PER_PAGE;
+    const pageEnd = Math.min(validSpecs.length, pageStart + CHARTS_PER_PAGE);
+
     const visibleItems = showAll
-      ? validSpecs.map((sp, idx) => ({ sp, idx }))
+      ? validSpecs.slice(pageStart, pageEnd).map((sp, offset) => ({ sp, idx: pageStart + offset }))
       : [{ sp: validSpecs[focusIdx], idx: focusIdx }];
 
     const focusBarHtml = isCompactViewport && validSpecs.length > 1
@@ -1359,6 +2024,24 @@ window.ERPCharts = (() => {
           <button type="button" class="focus-toggle-btn" data-toggle-all="1">${showAll ? "Thu gọn (1 đồ thị)" : `Xem tất cả (${validSpecs.length})`}</button>
         </div>`
       : "";
+
+    let chartPagerHtml = "";
+    if (showAll && totalChartPages > 1) {
+      let pageBtns = "";
+      const winStart = Math.max(1, chartPage - 2);
+      const winEnd = Math.min(totalChartPages, chartPage + 2);
+      for (let p = winStart; p <= winEnd; p++) {
+        pageBtns += `<button type="button" class="page-btn ${p === chartPage ? "active" : ""}" data-chart-page="${p}"${p === chartPage ? ' aria-current="page"' : ""}>${p}</button>`;
+      }
+      chartPagerHtml = `<div class="chart-grid-pager" role="navigation" aria-label="Chart pages">
+        <span class="tabular-nums"><strong>${pageStart + 1}–${pageEnd}</strong> of <strong>${validSpecs.length}</strong> charts (${CHARTS_PER_PAGE}/page)</span>
+        <div class="chart-grid-pager-controls">
+          <button type="button" class="page-btn" data-chart-page="${chartPage - 1}" ${chartPage <= 1 ? "disabled" : ""}>Prev</button>
+          ${pageBtns}
+          <button type="button" class="page-btn" data-chart-page="${chartPage + 1}" ${chartPage >= totalChartPages ? "disabled" : ""}>Next</button>
+        </div>
+      </div>`;
+    }
 
     containerEl.innerHTML = focusBarHtml + visibleItems.map(({ sp, idx }) => {
       const allVals = [];
@@ -1408,7 +2091,7 @@ window.ERPCharts = (() => {
           <div id="${escapeHtml(containerEl.id)}_tt_${idx}" class="chart-tooltip"></div>
         </div>
       </div>`;
-    }).join("");
+    }).join("") + chartPagerHtml;
 
     visibleItems.forEach(({ sp, idx }) => {
       const cv = document.getElementById(`${containerEl.id}_cv_${idx}`);
@@ -1416,18 +2099,34 @@ window.ERPCharts = (() => {
       renderRealtimeSeries(cv, tt, {
         series: sp.series,
         height: 195,
+        title: sp.title,
+        subtitle: sp.subtitle || "",
         chartType: sp.chartType || "line",
+        windSpeedPoints: sp.windSpeedPoints || null,
         emptyText: sp.emptyText,
         unit: sp.unit || sp.series[0]?.unit || "",
         stateKey: `${containerEl.id || "grid"}::${sp.id || sp.title || idx}`,
       });
     });
 
+    if (showAll && totalChartPages > 1) {
+      containerEl.querySelectorAll("[data-chart-page]").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          const nextPage = Number(btn.dataset.chartPage);
+          if (!isFinite(nextPage) || nextPage < 1 || nextPage > totalChartPages || nextPage === chartPage) return;
+          containerEl.dataset.chartPage = String(nextPage);
+          if (pageKey) chartPageMap.set(pageKey, nextPage);
+          renderComponentChartsGrid(containerEl, validSpecs);
+        });
+      });
+    }
+
     if (isCompactViewport && validSpecs.length > 1) {
       containerEl.querySelectorAll("[data-focus-idx]").forEach((btn) => {
         btn.addEventListener("click", () => {
+          const nextFocus = Number(btn.dataset.focusIdx);
           containerEl.dataset.viewMode = "focus";
-          containerEl.dataset.focusIdx = btn.dataset.focusIdx;
+          containerEl.dataset.focusIdx = String(isFinite(nextFocus) ? nextFocus : 0);
           renderComponentChartsGrid(containerEl, validSpecs);
         });
       });

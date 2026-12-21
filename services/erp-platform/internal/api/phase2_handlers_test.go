@@ -58,8 +58,10 @@ func TestPhase2_TokenGovernanceAccessSummaryDailyReportAndSessionBypass(t *testi
 	}
 
 	// 3. Fetch module catalog and hit standalone page + data API to record access
+	catReq := httptest.NewRequest(http.MethodGet, "/api/tbsgagtech/v1/modules/catalog", nil)
+	catReq.AddCookie(cookies[0])
 	catRec := httptest.NewRecorder()
-	router.ServeHTTP(catRec, httptest.NewRequest(http.MethodGet, "/api/tbsgagtech/v1/modules/catalog", nil))
+	router.ServeHTTP(catRec, catReq)
 	var cat struct {
 		Devices []struct {
 			Token  string `json:"token"`
@@ -90,8 +92,10 @@ func TestPhase2_TokenGovernanceAccessSummaryDailyReportAndSessionBypass(t *testi
 	}
 
 	// 4. Verify access summary captured both API_PAGE and API_DATA
+	sumReq := httptest.NewRequest(http.MethodGet, "/api/erp/v1/access/summary", nil)
+	sumReq.AddCookie(cookies[0])
 	sumRec := httptest.NewRecorder()
-	router.ServeHTTP(sumRec, httptest.NewRequest(http.MethodGet, "/api/erp/v1/access/summary", nil))
+	router.ServeHTTP(sumRec, sumReq)
 	if sumRec.Code != http.StatusOK {
 		t.Fatalf("access summary failed: %d", sumRec.Code)
 	}
@@ -131,8 +135,10 @@ func TestPhase2_TokenGovernanceAccessSummaryDailyReportAndSessionBypass(t *testi
 	}
 
 	// 7. GET /api/erp/v1/tokens/policy returns Gen 2 and history
+	getPolReq := httptest.NewRequest(http.MethodGet, "/api/erp/v1/tokens/policy", nil)
+	getPolReq.AddCookie(cookies[0])
 	getPolRec := httptest.NewRecorder()
-	router.ServeHTTP(getPolRec, httptest.NewRequest(http.MethodGet, "/api/erp/v1/tokens/policy", nil))
+	router.ServeHTTP(getPolRec, getPolReq)
 	if getPolRec.Code != http.StatusOK || !strings.Contains(getPolRec.Body.String(), `"generation":2`) {
 		t.Fatalf("GET /api/erp/v1/tokens/policy failed: %d %s", getPolRec.Code, getPolRec.Body.String())
 	}
@@ -146,8 +152,10 @@ func TestPhase2_TokenGovernanceAccessSummaryDailyReportAndSessionBypass(t *testi
 		t.Fatalf("POST /api/erp/v1/reports/send-now failed: %d %s", repPostRec.Code, repPostRec.Body.String())
 	}
 
+	repGetReq := httptest.NewRequest(http.MethodGet, "/api/erp/v1/reports/daily", nil)
+	repGetReq.AddCookie(cookies[0])
 	repGetRec := httptest.NewRecorder()
-	router.ServeHTTP(repGetRec, httptest.NewRequest(http.MethodGet, "/api/erp/v1/reports/daily", nil))
+	router.ServeHTTP(repGetRec, repGetReq)
 	if repGetRec.Code != http.StatusOK || !strings.Contains(repGetRec.Body.String(), `"07:00 UTC+7"`) || !strings.Contains(repGetRec.Body.String(), `"phphuc0539@gmail.com"`) {
 		t.Fatalf("GET /api/erp/v1/reports/daily failed: %d %s", repGetRec.Code, repGetRec.Body.String())
 	}

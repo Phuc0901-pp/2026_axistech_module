@@ -4,25 +4,25 @@
 }
 
 .u417 {
-  --ux-page: var(--bg, #080d1a);
-  --ux-surface: var(--surface, #0f172a);
-  --ux-surface-2: var(--surface-2, #162033);
-  --ux-surface-3: var(--surface-3, #1e293b);
-  --ux-ink: var(--text, #f1f5f9);
-  --ux-ink-2: var(--text-soft, #cbd5e1);
-  --ux-ink-3: var(--muted, #94a3b8);
-  --ux-line: rgba(255, 255, 255, 0.08);
-  --ux-line-2: var(--border, #27354f);
-  --ux-accent: var(--accent, #38bdf8);
-  --ux-accent-2: #0284c7;
-  --ux-accent-soft: var(--accent-dim, rgba(56, 189, 248, 0.14));
-  --ux-accent-ink: #052236;
+  --ux-page: var(--bg, #080d0b);
+  --ux-surface: var(--surface, #0f1714);
+  --ux-surface-2: var(--surface-2, #15201c);
+  --ux-surface-3: var(--surface-3, #1c2b25);
+  --ux-ink: var(--text, #f1f5f3);
+  --ux-ink-2: var(--text-soft, #cbd8d2);
+  --ux-ink-3: var(--muted, #8fa399);
+  --ux-line: var(--border, rgba(148, 198, 170, 0.14));
+  --ux-line-2: var(--border-strong, rgba(148, 198, 170, 0.24));
+  --ux-accent: var(--accent, #22c55e);
+  --ux-accent-2: var(--accent-2, #10b981);
+  --ux-accent-soft: var(--accent-dim, rgba(34, 197, 94, 0.14));
+  --ux-accent-ink: var(--accent-ink, #052e16);
   --ux-mint: var(--ok, #22c55e);
-  --ux-warn: var(--warn, #f59e0b);
-  --ux-danger: var(--danger, #ef4444);
-  --ux-shadow: rgba(0, 0, 0, 0.45);
+  --ux-warn: var(--warn, #eab308);
+  --ux-danger: var(--danger, #f87171);
+  --ux-shadow: rgba(0, 0, 0, 0.48);
   --ux-shadow-strong: rgba(0, 0, 0, 0.72);
-  --ux-ease: cubic-bezier(.2, .8, .2, 1);
+  --ux-ease: var(--ease-smooth, cubic-bezier(.2, .8, .2, 1));
   --ux-spring: cubic-bezier(.34, 1.45, .64, 1);
 
   position: sticky;
@@ -40,21 +40,21 @@
 }
 
 [data-theme="light"] .u417 {
-  --ux-page: var(--bg, #f1f5f9);
+  --ux-page: var(--bg, #f4f7f5);
   --ux-surface: var(--surface, #ffffff);
-  --ux-surface-2: var(--surface-2, #f8fafc);
-  --ux-surface-3: var(--surface-3, #e2e8f0);
-  --ux-ink: var(--text, #0f172a);
-  --ux-ink-2: var(--text-soft, #334155);
-  --ux-ink-3: var(--muted, #64748b);
-  --ux-line: rgba(15, 23, 42, 0.09);
-  --ux-line-2: var(--border, #cbd5e1);
-  --ux-accent: var(--accent, #0284c7);
-  --ux-accent-2: #38bdf8;
-  --ux-accent-soft: var(--accent-dim, rgba(2, 132, 199, 0.12));
-  --ux-accent-ink: #ffffff;
-  --ux-shadow: rgba(15, 23, 42, 0.14);
-  --ux-shadow-strong: rgba(15, 23, 42, 0.26);
+  --ux-surface-2: var(--surface-2, #ebf2ee);
+  --ux-surface-3: var(--surface-3, #dfeae4);
+  --ux-ink: var(--text, #0f2419);
+  --ux-ink-2: var(--text-soft, #2e4a3b);
+  --ux-ink-3: var(--muted, #4d6659);
+  --ux-line: var(--border, #c9ddd2);
+  --ux-line-2: var(--border-strong, #a7c4b5);
+  --ux-accent: var(--accent, #15803d);
+  --ux-accent-2: var(--accent-2, #16a34a);
+  --ux-accent-soft: var(--accent-dim, rgba(21, 128, 61, 0.11));
+  --ux-accent-ink: var(--accent-ink, #ffffff);
+  --ux-shadow: rgba(15, 36, 25, 0.12);
+  --ux-shadow-strong: rgba(15, 36, 25, 0.22);
 }
 
 :where(.u417) :is(button, input, textarea, select) {
@@ -313,6 +313,110 @@ body.embed-mode .u417 {
   outline-offset: -2px;
 }
 
+.u417-pager {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+  margin-top: 8px;
+  padding: 10px 4px 6px;
+  border-top: 1px solid var(--ux-line);
+}
+
+.u417-pager-btn,
+.u417-pg-btn {
+  flex: 0 0 34px;
+  width: 34px;
+  height: 34px;
+  min-width: 34px;
+  min-height: 34px;
+  padding: 0;
+  border-radius: 9px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--ux-surface-2);
+  border: 1px solid var(--ux-line-2);
+  color: var(--ux-ink);
+  cursor: pointer;
+  box-shadow: 0 1px 0 rgba(255, 255, 255, 0.05) inset;
+  transition: transform 150ms var(--ux-ease), background-color 150ms var(--ux-ease), border-color 150ms var(--ux-ease), color 150ms var(--ux-ease);
+}
+
+.u417-pager-btn svg,
+.u417-pg-btn svg {
+  width: 16px;
+  height: 16px;
+  flex: 0 0 16px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.u417-pager-btn:hover:not(:disabled),
+.u417-pg-btn:hover:not(:disabled) {
+  background: var(--ux-accent-soft);
+  border-color: var(--ux-accent);
+  color: var(--ux-accent);
+  transform: translateY(-1px);
+}
+
+.u417-pager-btn:active:not(:disabled),
+.u417-pg-btn:active:not(:disabled) {
+  transform: scale(0.96);
+}
+
+.u417-pager-btn:disabled,
+.u417-pg-btn:disabled {
+  opacity: 0.35;
+  cursor: not-allowed;
+  background: var(--ux-surface-2);
+  color: var(--ux-ink-3);
+}
+
+.u417-pager-info,
+.u417-pg-info {
+  flex: 1 1 auto;
+  min-width: 0;
+  text-align: center;
+  font-size: 0.78rem;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  color: var(--ux-ink-2);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.u417.is-rail .u417-pager,
+.u417.is-collapsed .u417-pager {
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px 2px 4px;
+}
+
+.u417.is-rail .u417-pager-btn,
+.u417.is-collapsed .u417-pager-btn,
+.u417.is-rail .u417-pg-btn,
+.u417.is-collapsed .u417-pg-btn {
+  flex: 0 0 32px;
+  width: 32px;
+  height: 32px;
+  min-width: 32px;
+  min-height: 32px;
+  padding: 0;
+}
+
+.u417.is-rail .u417-pager-info,
+.u417.is-collapsed .u417-pager-info,
+.u417.is-rail .u417-pager-btn .u417-lb,
+.u417.is-collapsed .u417-pager-btn .u417-lb {
+  display: none;
+}
+
 .u417-ft {
   border-top: 1px solid var(--ux-line);
   padding: 10px 6px 2px 7px;
@@ -397,6 +501,35 @@ body.embed-mode .u417 {
   pointer-events: auto;
 }
 
+@media (min-width: 769px) {
+  .u417:not(.is-rail):not(.is-collapsed) .u417-nav {
+    display: flex;
+    flex-direction: column;
+    justify-content: flex-start;
+    flex: 1 1 auto;
+    gap: 14px;
+    padding: 12px 0;
+  }
+  .u417:not(.is-rail):not(.is-collapsed) .u417-sec {
+    margin-top: 8px;
+    margin-bottom: -8px;
+  }
+  .u417:not(.is-rail):not(.is-collapsed) .u417-sec:first-of-type {
+    margin-top: 0;
+  }
+  .u417:not(.is-rail):not(.is-collapsed) .u417-pl {
+    height: 44px;
+  }
+  .u417:not(.is-rail):not(.is-collapsed) .u417-it {
+    min-height: 44px;
+    height: 44px;
+    padding: 0 12px 0 14px;
+  }
+  .u417:not(.is-rail):not(.is-collapsed) .u417-bd {
+    top: 13px;
+  }
+}
+
 @media (max-width: 1024px) {
   .u417-sb {
     width: 232px;
@@ -420,10 +553,38 @@ body.embed-mode .u417 {
   .u417.is-rail .u417-sb {
     width: min(272px, 84vw);
   }
-  .u417.is-rail .u417-lb {
+  .u417.is-rail .u417-lb,
+  .u417.is-collapsed .u417-lb {
     opacity: 1;
     transform: none;
     pointer-events: auto;
+  }
+  .u417.is-rail .u417-pager,
+  .u417.is-collapsed .u417-pager {
+    flex-direction: row;
+    gap: 8px;
+    padding: 10px 4px 6px;
+  }
+  .u417.is-rail .u417-pager-btn,
+  .u417.is-collapsed .u417-pager-btn,
+  .u417.is-rail .u417-pg-btn,
+  .u417.is-collapsed .u417-pg-btn {
+    flex: 0 0 34px;
+    width: 34px;
+    height: 34px;
+    min-width: 34px;
+    min-height: 34px;
+    padding: 0;
+  }
+  .u417.is-rail .u417-pager-info,
+  .u417.is-collapsed .u417-pager-info,
+  .u417.is-rail .u417-pg-info,
+  .u417.is-collapsed .u417-pg-info {
+    display: block;
+  }
+  .u417.is-rail .u417-pager-btn .u417-lb,
+  .u417.is-collapsed .u417-pager-btn .u417-lb {
+    display: inline;
   }
   .u417.is-rail .u417-sec::after {
     opacity: 0;
@@ -450,7 +611,7 @@ body.embed-mode .u417 {
     transition-duration: .001ms !important;
     scroll-behavior: auto !important;
   }
-  .u417-sb, .u417-pl, .u417-lb, .u417-tg, .u417-tg svg, .u417-it svg, .u417-backdrop {
+  .u417-sb, .u417-pl, .u417-lb, .u417-tg, .u417-tg svg, .u417-it svg, .u417-pager-btn, .u417-pg-btn, .u417-backdrop {
     transition: none !important;
   }
   .u417-bd {
