@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"sort"
 	"sync"
 	"time"
 
@@ -30,8 +31,9 @@ type persistedSnapshot struct {
 	AuditLog        []domain.AuditEntry           `json:"audit_log"`
 	SyncStatus      domain.SyncStatus             `json:"sync_status"`
 	SavedComposites []domain.SavedCompositeModule `json:"saved_composites,omitempty"`
-	AlertThresholds []domain.ModuleAlertThreshold `json:"alert_thresholds,omitempty"`
-	ModuleUsers     []domain.ModuleUserAccount    `json:"module_users,omitempty"`
+	AlertThresholds         []domain.ModuleAlertThreshold   `json:"alert_thresholds,omitempty"`
+	ModuleUsers             []domain.ModuleUserAccount      `json:"module_users,omitempty"`
+	CompositeCompareHistory []domain.CompositeCompareRecord `json:"composite_compare_history,omitempty"`
 }
 
 // Store is a thread-safe in-memory ERP state store with optional atomic JSON persistence.
@@ -57,8 +59,9 @@ type Store struct {
 	auditLog        []domain.AuditEntry
 	syncStatus      domain.SyncStatus
 	savedComposites []domain.SavedCompositeModule
-	alertThresholds []domain.ModuleAlertThreshold
-	moduleUsers     []domain.ModuleUserAccount
+	alertThresholds         []domain.ModuleAlertThreshold
+	moduleUsers             []domain.ModuleUserAccount
+	compositeCompareHistory []domain.CompositeCompareRecord
 }
 
 func NewStore(filePath string) (*Store, error) {
@@ -185,6 +188,9 @@ func (s *Store) applySnapshotLocked(snap persistedSnapshot) {
 	if snap.ModuleUsers != nil {
 		s.moduleUsers = snap.ModuleUsers
 	}
+	if snap.CompositeCompareHistory != nil {
+		s.compositeCompareHistory = snap.CompositeCompareHistory
+	}
 }
 
 // AttachPostgres binds a PostgreSQL 16 mirror and hydrates empty in-memory state from Postgres if available.
@@ -223,8 +229,9 @@ func (s *Store) snapshotLocked() persistedSnapshot {
 		AuditLog:        s.auditLog,
 		SyncStatus:      s.syncStatus,
 		SavedComposites: s.savedComposites,
-		AlertThresholds: s.alertThresholds,
-		ModuleUsers:     s.moduleUsers,
+		AlertThresholds:         s.alertThresholds,
+		ModuleUsers:             s.moduleUsers,
+		CompositeCompareHistory: s.compositeCompareHistory,
 	}
 }
 
@@ -308,9 +315,10 @@ func (s *Store) SaveProjectData(
 			}
 		}
 	}
-	// Keep bounded reading history per project (max 2000 latest)
-	if len(s.readings[projectID]) > 2000 {
-		s.readings[projectID] = s.readings[projectID][len(s.readings[projectID])-2000:]
+	// Keep bounded reading history per project (max 60000 latest so imported CSV archives survive sync ticks)
+	const maxReadingsPerProject = 60000
+	if len(s.readings[projectID]) > maxReadingsPerProject {
+		s.readings[projectID] = s.readings[projectID][len(s.readings[projectID])-maxReadingsPerProject:]
 	}
 
 	now := time.Now().UTC()
@@ -341,6 +349,40 @@ func (s *Store) SaveProjectData(
 	}
 	_ = s.persistLocked()
 	return addedReadings
+}
+
+// BulkIngestReadings inserts historical/imported telemetry readings with deduplication and chronological sorting.
+func (s *Store) BulkIngestReadings(projectID string, readings []domain.TelemetryReading) int {
+	if projectID == "" || len(readings) == 0 {
+		return 0
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.dedup == nil {
+		s.dedup = make(map[string]struct{})
+	}
+	existing := s.readings[projectID]
+	added := 0
+	for _, r := range readings {
+		k := dedupKey(r)
+		if _, exists := s.dedup[k]; !exists {
+			s.dedup[k] = struct{}{}
+			existing = append(existing, r)
+			added++
+		}
+	}
+	sort.Slice(existing, func(i, j int) bool {
+		return existing[i].TimestampUTC.Before(existing[j].TimestampUTC)
+	})
+	const maxReadingsPerProject = 60000
+	if len(existing) > maxReadingsPerProject {
+		existing = existing[len(existing)-maxReadingsPerProject:]
+	}
+	s.readings[projectID] = existing
+	if added > 0 {
+		_ = s.persistLocked()
+	}
+	return added
 }
 
 func (s *Store) GetDevices(projectID string) []domain.Device {
@@ -722,4 +764,75 @@ func (s *Store) DeleteModuleUser(id string) bool {
 		}
 	}
 	return false
+}
+
+// UpsertCompositeCompareRecords persists time-aligned Device vs Forecast comparison points idempotently.
+func (s *Store) UpsertCompositeCompareRecords(records []domain.CompositeCompareRecord) {
+	if len(records) == 0 {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	idx := make(map[string]int, len(s.compositeCompareHistory))
+	for i, existing := range s.compositeCompareHistory {
+		idx[existing.ID] = i
+	}
+	sameFloatPtr := func(a, b *float64) bool {
+		if a == nil && b == nil {
+			return true
+		}
+		if a == nil || b == nil {
+			return false
+		}
+		return *a == *b
+	}
+	changed := false
+	for _, rec := range records {
+		if rec.ID == "" {
+			continue
+		}
+		if pos, ok := idx[rec.ID]; ok {
+			prev := s.compositeCompareHistory[pos]
+			if prev.DeviceTimeUTC != rec.DeviceTimeUTC ||
+				!sameFloatPtr(prev.ValueA, rec.ValueA) ||
+				!sameFloatPtr(prev.ValueB, rec.ValueB) ||
+				prev.AbsDiff != rec.AbsDiff ||
+				prev.PctDiff != rec.PctDiff ||
+				prev.Missing != rec.Missing {
+				s.compositeCompareHistory[pos] = rec
+				changed = true
+			}
+			continue
+		}
+		idx[rec.ID] = len(s.compositeCompareHistory)
+		s.compositeCompareHistory = append(s.compositeCompareHistory, rec)
+		changed = true
+	}
+	if !changed {
+		return
+	}
+	sort.Slice(s.compositeCompareHistory, func(i, j int) bool {
+		if s.compositeCompareHistory[i].ForecastTimeUTC != s.compositeCompareHistory[j].ForecastTimeUTC {
+			return s.compositeCompareHistory[i].ForecastTimeUTC > s.compositeCompareHistory[j].ForecastTimeUTC
+		}
+		return s.compositeCompareHistory[i].DeviceTimeUTC > s.compositeCompareHistory[j].DeviceTimeUTC
+	})
+	if len(s.compositeCompareHistory) > 20000 {
+		s.compositeCompareHistory = s.compositeCompareHistory[:20000]
+	}
+	_ = s.persistLocked()
+}
+
+// ListCompositeCompareRecords returns persisted comparison records ordered newest first.
+func (s *Store) ListCompositeCompareRecords(moduleToken string) []domain.CompositeCompareRecord {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	out := make([]domain.CompositeCompareRecord, 0, len(s.compositeCompareHistory))
+	for _, rec := range s.compositeCompareHistory {
+		if moduleToken != "" && rec.ModuleToken != moduleToken {
+			continue
+		}
+		out = append(out, rec)
+	}
+	return out
 }

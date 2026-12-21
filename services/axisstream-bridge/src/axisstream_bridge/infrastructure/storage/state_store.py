@@ -269,10 +269,14 @@ class SqliteStateStore:
                 rows = self._conn.execute(
                     """
                     SELECT device_id, external_id, source_code, metric, depth_level, value, unit, timestamp_utc
-                    FROM telemetry_history
-                    WHERE project_id = ? AND device_id = ? AND timestamp_utc >= ?
+                    FROM (
+                        SELECT device_id, external_id, source_code, metric, depth_level, value, unit, timestamp_utc
+                        FROM telemetry_history
+                        WHERE project_id = ? AND device_id = ? AND timestamp_utc >= ?
+                        ORDER BY timestamp_utc DESC
+                        LIMIT ?
+                    ) sub
                     ORDER BY timestamp_utc ASC
-                    LIMIT ?
                     """,
                     (project_id, device_id, cutoff, limit),
                 ).fetchall()
@@ -295,10 +299,14 @@ class SqliteStateStore:
                 rows = self._conn.execute(
                     """
                     SELECT device_id, external_id, source_code, metric, depth_level, value, unit, timestamp_utc
-                    FROM telemetry_history
-                    WHERE project_id = ? AND timestamp_utc >= ?
+                    FROM (
+                        SELECT device_id, external_id, source_code, metric, depth_level, value, unit, timestamp_utc
+                        FROM telemetry_history
+                        WHERE project_id = ? AND timestamp_utc >= ?
+                        ORDER BY timestamp_utc DESC
+                        LIMIT ?
+                    ) sub
                     ORDER BY timestamp_utc ASC
-                    LIMIT ?
                     """,
                     (project_id, cutoff, limit),
                 ).fetchall()

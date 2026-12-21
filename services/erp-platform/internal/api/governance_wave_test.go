@@ -791,3 +791,324 @@ func TestGUT093_MobileStandaloneLayoutAndPagination(t *testing.T) {
 		}
 	}
 }
+
+func TestGUT094_CSVImportAndTimeAlignedCompositeCompareExcel(t *testing.T) {
+	_, store, router := newGovWaveTestEnv(t)
+
+	// 1. Seed a forecast step matching CSV timestamp closely
+	projects := store.GetProjects()
+	pid := projects[0].ID
+	matchTS := time.Date(2026, 12, 21, 9, 0, 0, 0, time.UTC)
+	fTemp, fHum, fPres := 30.0, 55.0, 1000.0
+	fLat, fLon := 11.69, 106.84
+	store.SaveForecast(pid, &domain.ProjectForecastBundle{
+		ProjectID: pid,
+		MetNorway: domain.WeatherForecastReport{
+			Provider: "MET Norway",
+			Status:   "CONNECTED",
+			Location: &domain.ForecastLocation{Name: "Long Tân", Latitude: &fLat, Longitude: &fLon},
+			Steps: []domain.ForecastStep{
+				{TimeUTC: matchTS, Temperature: &fTemp, Humidity: &fHum, Pressure: &fPres},
+				{TimeUTC: matchTS.Add(1 * time.Hour), Temperature: &fTemp, Humidity: &fHum, Pressure: &fPres},
+				{TimeUTC: matchTS.Add(2 * time.Hour), Temperature: &fTemp, Humidity: &fHum, Pressure: &fPres},
+				{TimeUTC: matchTS.Add(3 * time.Hour), Temperature: &fTemp, Humidity: &fHum, Pressure: &fPres},
+			},
+		},
+	})
+
+	// 2. Import CSV with double-space header + UTF-8 BOM
+	csvPayload := "\xEF\xBB\xBF\"Timestamp\",\"Device ID\",\"Atmospheric Temperature (°C)\",\"Average Humidity (%)\",\"Atmospheric Pressure (hPa)\",\"Average Wind Speed  (km/h)\"\n" +
+		"\"2026-12-21T09:20:43Z\",\"79DAAFB4\",\"30.60\",\"56.10\",\"998.00\",\"10.50\"\n" +
+		"\"2026-12-21T09:03:35Z\",\"79DAAFB4\",\"30.30\",\"55.50\",\"999.00\",\"7.42\"\n"
+	impReq := httptest.NewRequest(http.MethodPost, "/api/erp/v1/telemetry/import-csv?project_id="+url.QueryEscape(pid), strings.NewReader(csvPayload))
+	impReq.Header.Set("X-API-Key", "gov-wave-key")
+	impReq.Header.Set("Content-Type", "text/csv")
+	impRec := httptest.NewRecorder()
+	router.ServeHTTP(impRec, impReq)
+	if impRec.Code != http.StatusOK || !strings.Contains(impRec.Body.String(), `"rows_parsed":2`) || !strings.Contains(impRec.Body.String(), `"readings_inserted":8`) {
+		t.Fatalf("CSV import failed: %d %s", impRec.Code, impRec.Body.String())
+	}
+
+	// 3. Create composite containing catalog device + forecast
+	catReq := httptest.NewRequest(http.MethodGet, "/api/tbsgagtech/v1/modules/catalog", nil)
+	catReq.Header.Set("X-API-Key", "gov-wave-key")
+	catRec := httptest.NewRecorder()
+	router.ServeHTTP(catRec, catReq)
+	var cat struct {
+		Devices   []struct{ Token string `json:"token"` } `json:"devices"`
+		Forecasts []struct{ Token string `json:"token"` } `json:"forecasts"`
+	}
+	_ = json.Unmarshal(catRec.Body.Bytes(), &cat)
+	if len(cat.Devices) == 0 || len(cat.Forecasts) == 0 {
+		t.Fatalf("expected catalog device and forecast, got %+v", cat)
+	}
+	cmpReq := httptest.NewRequest(http.MethodPost, "/api/tbsgagtech/v1/modules/composite",
+		strings.NewReader(`{"title":"CMP94","device_tokens":["`+cat.Devices[0].Token+`"],"forecast_tokens":["`+cat.Forecasts[0].Token+`"]}`))
+	cmpReq.Header.Set("X-API-Key", "gov-wave-key")
+	cmpReq.Header.Set("Content-Type", "application/json")
+	cmpRec := httptest.NewRecorder()
+	router.ServeHTTP(cmpRec, cmpReq)
+	var cmpOut struct{ Token string `json:"token"` }
+	_ = json.Unmarshal(cmpRec.Body.Bytes(), &cmpOut)
+
+	// 4. Time-aligned compare filtered by active metric "temperature"
+	cmpListRec := httptest.NewRecorder()
+	router.ServeHTTP(cmpListRec, httptest.NewRequest(http.MethodGet, "/api/tbsgagtech/v1/modules/composite/compare?token="+url.QueryEscape(cmpOut.Token)+"&metric=temperature&hours=720&page=1&page_size=5", nil))
+	if cmpListRec.Code != http.StatusOK {
+		t.Fatalf("composite compare expected 200, got %d: %s", cmpListRec.Code, cmpListRec.Body.String())
+	}
+	var out struct {
+		Items []struct {
+			MetricA         string `json:"metric_a"`
+			DeviceTimeUTC   string `json:"device_time_utc"`
+			ForecastTimeUTC string `json:"forecast_time_utc"`
+			Missing         bool   `json:"missing"`
+		} `json:"items"`
+	}
+	_ = json.Unmarshal(cmpListRec.Body.Bytes(), &out)
+	if len(out.Items) != 1 {
+		t.Fatalf("expected exactly 1 matched row per forecast timestamp, got %d: %s", len(out.Items), cmpListRec.Body.String())
+	}
+	if out.Items[0].MetricA != "temperature" || out.Items[0].Missing || out.Items[0].ForecastTimeUTC != "2026-12-21T09:00:00Z" || out.Items[0].DeviceTimeUTC != "2026-12-21T09:03:35Z" {
+		t.Fatalf("expected closest device reading 2026-12-21T09:03:35Z matched to 2026-12-21T09:00:00Z, got %+v", out.Items[0])
+	}
+
+	// 5. Export Excel CSV includes UTF-8 BOM, Vietnamese header, and closest reading (30.30, not 30.60)
+	expRec := httptest.NewRecorder()
+	router.ServeHTTP(expRec, httptest.NewRequest(http.MethodGet, "/api/tbsgagtech/v1/modules/composite/compare/export.csv?token="+url.QueryEscape(cmpOut.Token)+"&metric=temperature&hours=720", nil))
+	body := expRec.Body.String()
+	if expRec.Code != http.StatusOK || !strings.HasPrefix(body, "\xEF\xBB\xBF") || !strings.Contains(body, "Thời gian thiết bị (UTC+7)") || !strings.Contains(body, "30.30") || strings.Contains(body, "30.60") {
+		t.Fatalf("export CSV failed: code=%d ct=%s head=%q", expRec.Code, expRec.Header().Get("Content-Type"), body[:min(len(body), 160)])
+	}
+
+	// 6. Table auto-refresh cadence is 1 minute (60000ms)
+	mvJSRec := httptest.NewRecorder()
+	router.ServeHTTP(mvJSRec, httptest.NewRequest(http.MethodGet, "/js/module-view.js", nil))
+	if !strings.Contains(mvJSRec.Body.String(), "AUTO_POLL_MS = 60000;") || !strings.Contains(mvJSRec.Body.String(), "dedupeRowsByMinute") {
+		t.Fatal("module-view.js missing 1-minute AUTO_POLL_MS or dedupeRowsByMinute")
+	}
+}
+
+func TestGUT095_PerformanceGuardsAndHistoryCap(t *testing.T) {
+	_, store, router := newGovWaveTestEnv(t)
+	fetch := func(p string) string {
+		r := httptest.NewRecorder()
+		router.ServeHTTP(r, httptest.NewRequest(http.MethodGet, p, nil))
+		if r.Code != http.StatusOK {
+			t.Fatalf("GET %s expected 200, got %d", p, r.Code)
+		}
+		return r.Body.String()
+	}
+
+	chartsJS := fetch("/js/charts.js")
+	for _, tok := range []string{"cv.offsetParent", "getBoundingClientRect()", "elapsed >= 140", "decimatePointsForDraw"} {
+		if !strings.Contains(chartsJS, tok) {
+			t.Fatalf("charts.js missing performance guard %q", tok)
+		}
+	}
+	appJS := fetch("/js/app.js")
+	for _, tok := range []string{"seriesIndex", "dirtyTabs", "historyLoadedForProject", "renderTabByName"} {
+		if !strings.Contains(appJS, tok) {
+			t.Fatalf("app.js missing performance guard %q", tok)
+		}
+	}
+
+	// Verify /api/erp/v1/telemetry/history caps each metric series to <= 400 newest points
+	pid := store.GetProjects()[0].ID
+	devID := store.GetDevices(pid)[0].ID
+	base := time.Now().UTC().Add(-600 * time.Minute)
+	bulk := make([]domain.TelemetryReading, 0, 520)
+	for i := 0; i < 520; i++ {
+		v := 20.0 + float64(i)*0.01
+		bulk = append(bulk, domain.TelemetryReading{
+			DeviceID: devID, Metric: "temperature", Value: &v, Unit: "°C", TimestampUTC: base.Add(time.Duration(i) * time.Minute),
+		})
+	}
+	store.BulkIngestReadings(pid, bulk)
+
+	req := httptest.NewRequest(http.MethodGet, "/api/erp/v1/telemetry/history?project_id="+url.QueryEscape(pid)+"&device_id="+url.QueryEscape(devID)+"&hours=720", nil)
+	req.Header.Set("X-API-Key", "gov-wave-key")
+	rec := httptest.NewRecorder()
+	router.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("history expected 200, got %d", rec.Code)
+	}
+	var out struct {
+		Data []domain.TelemetryReading `json:"data"`
+	}
+	_ = json.Unmarshal(rec.Body.Bytes(), &out)
+	tempCount := 0
+	for _, r := range out.Data {
+		if r.Metric == "temperature" {
+			tempCount++
+		}
+	}
+	if tempCount == 0 || tempCount > 400 {
+		t.Fatalf("expected temperature series capped to 1..400 points, got %d", tempCount)
+	}
+}
+
+func TestGUT096_InstantSwitchCacheAbortAndLucian439Skeleton(t *testing.T) {
+	_, _, router := newGovWaveTestEnv(t)
+	fetch := func(p string) string {
+		r := httptest.NewRecorder()
+		router.ServeHTTP(r, httptest.NewRequest(http.MethodGet, p, nil))
+		if r.Code != http.StatusOK {
+			t.Fatalf("GET %s expected 200, got %d", p, r.Code)
+		}
+		return r.Body.String()
+	}
+
+	skCSS := fetch("/css/skeleton-u439.css")
+	for _, tok := range []string{"#439", "u439-sh", "prefers-reduced-motion"} {
+		if !strings.Contains(skCSS, tok) {
+			t.Fatalf("skeleton-u439.css missing %q", tok)
+		}
+	}
+
+	mvHTML := fetch("/module-view.html")
+	for _, tok := range []string{"skeleton-u439.css", "standalonePairCard", "standalonePairSkeleton"} {
+		if !strings.Contains(mvHTML, tok) {
+			t.Fatalf("module-view.html missing %q", tok)
+		}
+	}
+
+	mvJS := fetch("/js/module-view.js")
+	for _, tok := range []string{"AbortController", "itemCache", "refreshSeq", "skipBundleRefetch"} {
+		if !strings.Contains(mvJS, tok) {
+			t.Fatalf("module-view.js missing %q", tok)
+		}
+	}
+	fcStart := strings.Index(mvJS, "function renderForecastView(")
+	if fcStart < 0 {
+		t.Fatal("module-view.js missing renderForecastView")
+	}
+	fcEnd := strings.Index(mvJS[fcStart:], "function renderCompositeSidebar(")
+	if fcEnd < 0 {
+		t.Fatal("module-view.js missing renderCompositeSidebar after renderForecastView")
+	}
+	if !strings.Contains(mvJS[fcStart:fcStart+fcEnd], `state.lastTableSig = ""`) {
+		t.Fatal("renderForecastView must reset state.lastTableSig to prevent stale table on switch")
+	}
+}
+
+func TestGUT097_DeviceTableMinutePaginationAndCompareHistoryPersistence(t *testing.T) {
+	_, store, router := newGovWaveTestEnv(t)
+	pid := store.GetProjects()[0].ID
+	devID := store.GetDevices(pid)[0].ID
+
+	// 1. Seed 12 humidity readings across 6 distinct minutes (2 readings per minute, 10s apart).
+	base := time.Date(2026, 12, 21, 8, 0, 0, 0, time.UTC)
+	bulk := make([]domain.TelemetryReading, 0, 12)
+	for m := 0; m < 6; m++ {
+		for s := 0; s < 2; s++ {
+			v := 60.0 + float64(m) + float64(s)*0.5
+			bulk = append(bulk, domain.TelemetryReading{
+				DeviceID:     devID,
+				Metric:       "humidity",
+				Value:        &v,
+				Unit:         "%",
+				TimestampUTC: base.Add(time.Duration(m)*time.Minute + time.Duration(s*10)*time.Second),
+			})
+		}
+	}
+	store.BulkIngestReadings(pid, bulk)
+
+	catReq := httptest.NewRequest(http.MethodGet, "/api/tbsgagtech/v1/modules/catalog", nil)
+	catReq.Header.Set("X-API-Key", "gov-wave-key")
+	catRec := httptest.NewRecorder()
+	router.ServeHTTP(catRec, catReq)
+	var cat struct {
+		Devices   []struct{ Token string `json:"token"` } `json:"devices"`
+		Forecasts []struct{ Token string `json:"token"` } `json:"forecasts"`
+	}
+	_ = json.Unmarshal(catRec.Body.Bytes(), &cat)
+	if len(cat.Devices) == 0 || len(cat.Forecasts) == 0 {
+		t.Fatalf("expected catalog device & forecast, got %+v", cat)
+	}
+
+	devRec := httptest.NewRecorder()
+	router.ServeHTTP(devRec, httptest.NewRequest(http.MethodGet, "/api/tbsgagtech/v1/modules/devices/"+url.PathEscape(cat.Devices[0].Token)+"?metric=humidity&page=1&page_size=5&hours=720", nil))
+	if devRec.Code != http.StatusOK {
+		t.Fatalf("device module page 1 failed: %d %s", devRec.Code, devRec.Body.String())
+	}
+	var devOut struct {
+		Table struct {
+			Total int                       `json:"total"`
+			Rows  []domain.TelemetryReading `json:"rows"`
+		} `json:"table"`
+	}
+	_ = json.Unmarshal(devRec.Body.Bytes(), &devOut)
+	if devOut.Table.Total != 6 || len(devOut.Table.Rows) != 5 {
+		t.Fatalf("expected 5 minute-deduped rows on page 1 (total 6), got len=%d total=%d", len(devOut.Table.Rows), devOut.Table.Total)
+	}
+	if !devOut.Table.Rows[0].TimestampUTC.After(devOut.Table.Rows[4].TimestampUTC) {
+		t.Fatalf("expected newest-first order on page 1, got first=%s last=%s", devOut.Table.Rows[0].TimestampUTC, devOut.Table.Rows[4].TimestampUTC)
+	}
+
+	devRec2 := httptest.NewRecorder()
+	router.ServeHTTP(devRec2, httptest.NewRequest(http.MethodGet, "/api/tbsgagtech/v1/modules/devices/"+url.PathEscape(cat.Devices[0].Token)+"?metric=humidity&page=2&page_size=5&hours=720", nil))
+	var devOut2 struct {
+		Table struct {
+			Rows []domain.TelemetryReading `json:"rows"`
+		} `json:"table"`
+	}
+	_ = json.Unmarshal(devRec2.Body.Bytes(), &devOut2)
+	if len(devOut2.Table.Rows) != 1 {
+		t.Fatalf("expected 1 row on page 2, got %d", len(devOut2.Table.Rows))
+	}
+
+	// 2. Persist composite comparison history across rolling forecast updates & export ALL stored rows.
+	t1FC := time.Date(2026, 12, 21, 9, 0, 0, 0, time.UTC)
+	t2FC := time.Date(2026, 12, 21, 12, 0, 0, 0, time.UTC)
+	vT1Dev, vT2Dev := 29.5, 31.2
+	vT1FC, vT2FC := 29.0, 30.0
+	fLat, fLon := 11.69, 106.84
+	store.BulkIngestReadings(pid, []domain.TelemetryReading{
+		{DeviceID: devID, Metric: "temperature", Value: &vT1Dev, Unit: "°C", TimestampUTC: t1FC.Add(3 * time.Minute)},
+		{DeviceID: devID, Metric: "temperature", Value: &vT2Dev, Unit: "°C", TimestampUTC: t2FC.Add(2 * time.Minute)},
+	})
+	store.SaveForecast(pid, &domain.ProjectForecastBundle{
+		ProjectID: pid,
+		MetNorway: domain.WeatherForecastReport{
+			Provider: "MET Norway",
+			Status:   "CONNECTED",
+			Location: &domain.ForecastLocation{Name: "Long Tân", Latitude: &fLat, Longitude: &fLon},
+			Steps:    []domain.ForecastStep{{TimeUTC: t1FC, Temperature: &vT1FC}},
+		},
+	})
+
+	cmpReq := httptest.NewRequest(http.MethodPost, "/api/tbsgagtech/v1/modules/composite",
+		strings.NewReader(`{"title":"CMP97","device_tokens":["`+cat.Devices[0].Token+`"],"forecast_tokens":["`+cat.Forecasts[0].Token+`"]}`))
+	cmpReq.Header.Set("X-API-Key", "gov-wave-key")
+	cmpReq.Header.Set("Content-Type", "application/json")
+	cmpRec := httptest.NewRecorder()
+	router.ServeHTTP(cmpRec, cmpReq)
+	var cmpOut struct{ Token string `json:"token"` }
+	_ = json.Unmarshal(cmpRec.Body.Bytes(), &cmpOut)
+
+	// First compare persists T1 (09:00Z).
+	rec1 := httptest.NewRecorder()
+	router.ServeHTTP(rec1, httptest.NewRequest(http.MethodGet, "/api/tbsgagtech/v1/modules/composite/compare?token="+url.QueryEscape(cmpOut.Token)+"&metric=temperature&hours=720", nil))
+	if rec1.Code != http.StatusOK || !strings.Contains(rec1.Body.String(), "2026-12-21T09:00:00Z") {
+		t.Fatalf("first compare did not persist T1: %d %s", rec1.Code, rec1.Body.String())
+	}
+
+	// Replace forecast with only T2 (12:00Z); T1 must still be exported from DB history.
+	store.SaveForecast(pid, &domain.ProjectForecastBundle{
+		ProjectID: pid,
+		MetNorway: domain.WeatherForecastReport{
+			Provider: "MET Norway",
+			Status:   "CONNECTED",
+			Location: &domain.ForecastLocation{Name: "Long Tân", Latitude: &fLat, Longitude: &fLon},
+			Steps:    []domain.ForecastStep{{TimeUTC: t2FC, Temperature: &vT2FC}},
+		},
+	})
+
+	expRec := httptest.NewRecorder()
+	router.ServeHTTP(expRec, httptest.NewRequest(http.MethodGet, "/api/tbsgagtech/v1/modules/composite/compare/export.csv?token="+url.QueryEscape(cmpOut.Token)+"&metric=all&hours=720", nil))
+	csvBody := expRec.Body.String()
+	if expRec.Code != http.StatusOK || !strings.Contains(csvBody, "21/12/2026 16:00") || !strings.Contains(csvBody, "21/12/2026 19:00") {
+		t.Fatalf("expected export CSV to include both historical T1 (16:00 UTC+7) and new T2 (19:00 UTC+7), got code=%d body=%s", expRec.Code, csvBody)
+	}
+}

@@ -1,0 +1,106 @@
+/* Lucian UX/UI Prompt #439 · MIT License (c) 2026 Seokwoooo · https://lucianlabs.dev/uxui-prompt/#439 */
+.u439-stage {
+  display: grid;
+  min-width: 0;
+}
+
+.u439-stage > * {
+  grid-area: 1 / 1;
+  min-width: 0;
+}
+
+.u439-real {
+  opacity: 1;
+  transform: translateY(0);
+  transition: opacity 0.28s cubic-bezier(0.3, 1.3, 0.5, 1), transform 0.28s cubic-bezier(0.3, 1.3, 0.5, 1);
+}
+
+.u439-sk {
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+  transform: translateY(4px);
+  transition: opacity 0.22s ease, transform 0.22s ease, visibility 0s linear 0.22s;
+}
+
+.is-loading .u439-real {
+  opacity: 0.22;
+  transform: translateY(4px);
+  pointer-events: none;
+}
+
+.is-loading .u439-sk {
+  opacity: 1;
+  visibility: visible;
+  transform: translateY(0);
+  transition: opacity 0.2s ease, transform 0.2s ease, visibility 0s linear 0s;
+}
+
+.u439-sk i {
+  display: block;
+  font-style: normal;
+  border-radius: 6px;
+  background-color: var(--surface-2, #15201c);
+  background-image: linear-gradient(
+    90deg,
+    var(--surface-2, #15201c) 0%,
+    var(--surface-3, #1c2b25) 42%,
+    var(--border-strong, rgba(148, 198, 170, 0.24)) 50%,
+    var(--surface-3, #1c2b25) 58%,
+    var(--surface-2, #15201c) 100%
+  );
+  background-size: 220% 100%;
+  animation: u439-sh 1.25s ease-in-out infinite;
+}
+
+[data-theme="light"] .u439-sk i {
+  background-color: var(--surface-2, #ebf2ee);
+  background-image: linear-gradient(
+    90deg,
+    var(--surface-2, #ebf2ee) 0%,
+    var(--surface-3, #dfeae4) 42%,
+    var(--border, #c9ddd2) 50%,
+    var(--surface-3, #dfeae4) 58%,
+    var(--surface-2, #ebf2ee) 100%
+  );
+}
+
+.u439-sk-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 14px;
+  border-radius: var(--radius-md, 14px);
+  border: 1px solid var(--border, rgba(148, 198, 170, 0.14));
+  background: color-mix(in srgb, var(--surface, #0f1714) 92%, transparent);
+}
+
+.u439-sk-row {
+  display: grid;
+  grid-template-columns: 1.4fr 1.2fr 0.7fr 0.8fr 0.6fr;
+  gap: 10px;
+  align-items: center;
+}
+
+.u439-sk-chart {
+  width: 100%;
+  height: 290px;
+  border-radius: var(--radius-sm, 8px);
+}
+
+@keyframes u439-sh {
+  0% { background-position: 120% 0; }
+  100% { background-position: -120% 0; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .u439-real,
+  .u439-sk {
+    transition: none;
+    transform: none;
+  }
+  .u439-sk i {
+    animation: none;
+    background-image: none;
+  }
+}

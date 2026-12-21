@@ -6,7 +6,8 @@
   const getTablePageSize = () => (isMobileViewport() ? 3 : PAGE_SIZE);
   const getPillsPerPage = () => (isMobileViewport() ? 6 : PILLS_PER_PAGE);
   let lastMobileState = isMobileViewport();
-  const AUTO_POLL_MS = 15000;
+  const AUTO_POLL_MS = 60000;
+  const BG_REFRESH_MIN_MS = 60000;
 
   const FORECAST_METRICS = [
     { key: "temperature", title: "Nhiệt độ không khí", tooltip: "Nhiệt độ môi trường không khí", unit: "°C", color: "#38bdf8", chartType: "line" },
@@ -53,7 +54,13 @@
     comparePairs: [],
     comparePage: 1,
     compareSeededFor: "",
+    compareMetricOnly: true,
+    compareAlignedSeq: 0,
     lastTableSig: "",
+    itemCache: new Map(),
+    refreshSeq: 0,
+    activeAbort: null,
+    skeletonTimer: 0,
     authChecked: false,
     authUser: null,
     isAdminSession: false,
@@ -125,6 +132,19 @@
       if (aOk) return -1;
       return 0;
     });
+  }
+
+  function dedupeRowsByMinute(rows, getRawTs) {
+    const sorted = sortNewestFirst(rows, getRawTs);
+    const seen = new Set();
+    const out = [];
+    for (const r of sorted) {
+      const label = formatTableDateTime(getRawTs(r), "");
+      if (label && seen.has(label)) continue;
+      if (label) seen.add(label);
+      out.push(r);
+    }
+    return out;
   }
 
   function formatVnDateDisplay(ymd) {
@@ -361,7 +381,7 @@
         if (nextPage >= 1 && nextPage <= totalPages && nextPage !== state.page) {
           state.page = nextPage;
           if (typeof onPageSelect === "function") onPageSelect(nextPage);
-          else refreshModule();
+          else refreshModule({ skipBundleRefetch: state.mode === "composite" });
         }
       });
     });
@@ -491,7 +511,14 @@
     if (prev && entries.some(([k]) => k === prev)) selectEl.value = prev;
   }
 
-  function renderCompositeComparison(bundle) {
+  function formatCompareMetricLabel(key) {
+    const fc = FORECAST_METRICS.find((m) => m.key === key);
+    if (fc) return fc.title;
+    const meta = window.ERPIcons.getMetricMeta(key);
+    return meta?.label || key;
+  }
+
+  async function renderCompositeComparison(bundle) {
     const cardEl = $("compositeCompareCard");
     if (!cardEl) return;
     if (state.mode !== "composite" || !bundle) {
@@ -502,12 +529,11 @@
 
     const sources = buildCompositeCompareSources(bundle);
     const srcMap = Object.fromEntries(sources.map((s) => [s.id, s]));
-
     const canEditCompare = Boolean(state.isAdminSession || state.authUser?.admin_session);
     const builderBar = cardEl.querySelector(".compare-builder-bar");
     if (builderBar) builderBar.hidden = !canEditCompare;
     const delHead = $("compareDeleteColHead");
-    if (delHead) delHead.hidden = !canEditCompare;
+    if (delHead) delHead.hidden = true;
 
     if (!canEditCompare && Array.isArray(bundle.compare_pairs) && bundle.compare_pairs.length > 0) {
       state.compareSeededFor = state.token;
@@ -530,36 +556,6 @@
         }));
       } else {
         state.comparePairs = [];
-        if (sources.length >= 2) {
-          const firstDev = sources.find((s) => s.kind === "devices");
-          const firstFc = sources.find((s) => s.kind === "forecast");
-          if (firstDev && firstFc) {
-            ["temperature", "humidity"].forEach((mk) => {
-              if (firstDev.metrics[mk] && firstFc.metrics[mk]) {
-                state.comparePairs.push({
-                  id: `cmp-${mk}-${Date.now()}-${state.comparePairs.length}`,
-                  sourceA: firstDev.id,
-                  metricA: mk,
-                  sourceB: firstFc.id,
-                  metricB: mk,
-                });
-              }
-            });
-          }
-          if (!state.comparePairs.length) {
-            const mA = Object.keys(sources[0].metrics)[0] || "";
-            const mB = Object.keys(sources[1].metrics)[0] || "";
-            if (mA && mB) {
-              state.comparePairs.push({
-                id: `cmp-init-${Date.now()}`,
-                sourceA: sources[0].id,
-                metricA: mA,
-                sourceB: sources[1].id,
-                metricB: mB,
-              });
-            }
-          }
-        }
       }
     }
 
@@ -581,64 +577,68 @@
       renderCompositeCompareMetricOptions(metBEl, srcMap[srcBEl.value]);
     }
 
-    if ($("compositeCompareCount")) {
-      $("compositeCompareCount").textContent = `${state.comparePairs.length} cặp`;
+    const scopeBtn = $("compareMetricScopeBtn");
+    if (scopeBtn) {
+      scopeBtn.textContent = state.compareMetricOnly ? "Theo thông số đang xem" : "Tất cả cặp";
+      scopeBtn.className = state.compareMetricOnly ? "btn btn-primary btn-sm" : "btn btn-ghost btn-sm";
     }
 
     const cmpPageSize = getTablePageSize();
-    const total = state.comparePairs.length;
-    const totalPages = Math.max(1, Math.ceil(total / cmpPageSize));
-    state.comparePage = Math.min(Math.max(1, state.comparePage), totalPages);
+    const metricParam = state.compareMetricOnly && state.metric ? state.metric : "all";
+    const reqSeq = ++state.compareAlignedSeq;
+    const url = `/api/tbsgagtech/v1/modules/composite/compare?token=${encodeURIComponent(state.token)}&metric=${encodeURIComponent(metricParam)}&hours=720&page=${state.comparePage}&page_size=${cmpPageSize}`;
+    let payload = null;
+    try {
+      const resp = await fetch(url);
+      if (resp.ok) payload = await resp.json();
+    } catch (_) {
+      payload = null;
+    }
+    if (reqSeq !== state.compareAlignedSeq) return;
+
+    const items = payload?.items || [];
+    const meta = payload?.pagination || { page: 1, page_size: cmpPageSize, total_count: 0, total_pages: 1 };
+    const total = Number(meta.total_count || 0);
+    const totalPages = Math.max(1, Number(meta.total_pages || 1));
+    state.comparePage = Math.min(Math.max(1, Number(meta.page || state.comparePage)), totalPages);
     const startIdx = (state.comparePage - 1) * cmpPageSize;
-    const slice = state.comparePairs.slice(startIdx, startIdx + cmpPageSize);
+
+    if ($("compositeCompareCount")) {
+      $("compositeCompareCount").textContent = `${total} dòng`;
+    }
 
     const tbody = $("compositeCompareTableBody");
     if (tbody) {
-      const emptyCols = canEditCompare ? 7 : 6;
-      const emptyMsg = canEditCompare
-        ? `Chọn Nguồn A/B và thông số rồi bấm "Thêm cặp" để so sánh sai lệch (%).`
-        : "Chưa có cặp so sánh nào được quản trị viên cấu hình.";
-      tbody.innerHTML = slice.map((pair) => {
-        const sA = srcMap[pair.sourceA];
-        const sB = srcMap[pair.sourceB];
-        const mA = sA?.metrics?.[pair.metricA];
-        const mB = sB?.metrics?.[pair.metricB];
-        const dev = computeCompareDeviation(mA?.value, mB?.value);
-        const valAStr = mA?.value != null && isFinite(mA.value) ? `${mA.value.toFixed(2)} ${mA.unit || ""}`.trim() : "Không có dữ liệu";
-        const valBStr = mB?.value != null && isFinite(mB.value) ? `${mB.value.toFixed(2)} ${mB.unit || ""}`.trim() : "Không có dữ liệu";
-        const diffStr = dev.missing ? "0.00" : `${dev.absDiff >= 0 ? "+" : ""}${dev.absDiff.toFixed(2)}`;
-        const badgeCls = dev.missing ? "badge-muted" : (dev.pctDiff <= 5 ? "badge-ok" : (dev.pctDiff <= 15 ? "badge-warn" : "badge-danger"));
-        const pctStr = dev.missing ? "0.00% (thiếu dữ liệu)" : `${dev.pctDiff.toFixed(2)}%`;
+      tbody.innerHTML = items.map((row) => {
+        const valAStr = row.value_a != null && isFinite(row.value_a) ? `${Number(row.value_a).toFixed(2)} ${row.unit_a || ""}`.trim() : "Không có dữ liệu";
+        const valBStr = !row.missing && row.value_b != null && isFinite(row.value_b) ? `${Number(row.value_b).toFixed(2)} ${row.unit_b || ""}`.trim() : "Không có dữ liệu";
+        const diffStr = row.missing ? "0.00" : `${row.abs_diff >= 0 ? "+" : ""}${Number(row.abs_diff).toFixed(2)}`;
+        const badgeCls = row.missing ? "badge-muted" : (row.pct_diff <= 5 ? "badge-ok" : (row.pct_diff <= 15 ? "badge-warn" : "badge-danger"));
+        const pctStr = row.missing ? "0.00% (chưa khớp giờ)" : `${Number(row.pct_diff).toFixed(2)}%`;
+        const fcTimeLabel = row.forecast_time_utc ? `Khớp dự báo: ${formatTableDateTime(row.forecast_time_utc, "-")}` : "Chưa có bước dự báo ±30 phút";
         return `
         <tr>
-          <td data-label="Nguồn A"><strong>${escapeHtml(sA?.name || "-")}</strong><div class="kpi-sub">${escapeHtml(mA?.label || pair.metricA)}</div></td>
+          <td data-label="Thời gian (UTC+7)" class="tabular-nums">${escapeHtml(formatTableDateTime(row.device_time_utc, "-"))}</td>
+          <td data-label="Nguồn A"><strong>${escapeHtml(row.source_a_name || "-")}</strong><div class="kpi-sub">${escapeHtml(formatCompareMetricLabel(row.metric_a))}</div></td>
           <td data-label="Giá trị A" class="tabular-nums">${escapeHtml(valAStr)}</td>
-          <td data-label="Nguồn B"><strong>${escapeHtml(sB?.name || "-")}</strong><div class="kpi-sub">${escapeHtml(mB?.label || pair.metricB)}</div></td>
+          <td data-label="Nguồn B"><strong>${escapeHtml(row.source_b_name || "-")}</strong><div class="kpi-sub">${escapeHtml(fcTimeLabel)}</div></td>
           <td data-label="Giá trị B" class="tabular-nums">${escapeHtml(valBStr)}</td>
           <td data-label="Chênh lệch" class="tabular-nums">${escapeHtml(diffStr)}</td>
           <td data-label="Sai lệch (%)"><span class="badge ${badgeCls} tabular-nums">${escapeHtml(pctStr)}</span></td>
-          ${canEditCompare ? `<td data-label="Xóa"><button type="button" class="erp-chart-btn erp-chart-date-clear" data-remove-compare="${escapeHtml(pair.id)}" aria-label="Xóa cặp so sánh">&times;</button></td>` : ""}
         </tr>`;
-      }).join("") || `<tr><td colspan="${emptyCols}">${emptyMsg}</td></tr>`;
-
-      tbody.querySelectorAll("[data-remove-compare]").forEach((btn) => {
-        btn.addEventListener("click", () => {
-          state.comparePairs = state.comparePairs.filter((p) => p.id !== btn.dataset.removeCompare);
-          renderCompositeComparison(state.compositeBundle);
-        });
-      });
+      }).join("") || `<tr><td colspan="7">Chưa có dữ liệu đối chiếu đúng khung giờ cho thông số này.</td></tr>`;
     }
 
     const pagerEl = $("compositeComparePagination");
     if (pagerEl) {
       if (!total) {
-        pagerEl.innerHTML = `<span class="kpi-sub">0 cặp so sánh (${cmpPageSize}/trang)</span>`;
+        pagerEl.innerHTML = `<span class="kpi-sub">0 dòng so sánh (${cmpPageSize}/trang)</span>`;
       } else {
         let btns = "";
-        for (let p = 1; p <= totalPages; p++) {
+        for (let p = Math.max(1, state.comparePage - 2); p <= Math.min(totalPages, state.comparePage + 2); p++) {
           btns += `<button type="button" class="page-btn ${p === state.comparePage ? "active" : ""}" data-cmp-page="${p}">${p}</button>`;
         }
-        pagerEl.innerHTML = `<span class="tabular-nums">Hiển thị <strong>${startIdx + 1}-${Math.min(total, startIdx + cmpPageSize)}</strong> / <strong>${total}</strong> (${cmpPageSize}/trang)</span><div class="page-controls">${btns}</div>`;
+        pagerEl.innerHTML = `<span class="tabular-nums">Hiển thị <strong>${startIdx + 1}-${Math.min(total, startIdx + items.length)}</strong> / <strong>${total}</strong> (${cmpPageSize}/trang)</span><div class="page-controls">${btns}</div>`;
         pagerEl.querySelectorAll("[data-cmp-page]").forEach((btn) => {
           btn.addEventListener("click", () => {
             state.comparePage = Number(btn.dataset.cmpPage) || 1;
@@ -674,8 +674,9 @@
         state.metric = "";
         state.page = 1;
         state.filterDate = "";
+        state.lastTableSig = "";
         renderCompositeSidebar(state.compositeBundle);
-        refreshModule();
+        refreshModule({ skipBundleRefetch: true });
       },
       onSelectForecast: (fc) => {
         if (!fc?.token) return;
@@ -683,8 +684,9 @@
         state.metric = "temperature";
         state.page = 1;
         state.filterDate = "";
+        state.lastTableSig = "";
         renderCompositeSidebar(state.compositeBundle);
-        refreshModule();
+        refreshModule({ skipBundleRefetch: true });
       },
     });
     $("standaloneMapTitle").textContent = `Bản đồ GPS Tổng hợp — ${counts.devicePins} thiết bị · ${counts.forecastPins} điểm dự báo`;
@@ -735,7 +737,8 @@
       btn.addEventListener("click", () => {
         state.metric = btn.dataset.metric;
         state.page = 1;
-        refreshModule();
+        state.lastTableSig = "";
+        refreshModule({ skipBundleRefetch: state.mode === "composite" });
       });
     });
 
@@ -818,7 +821,7 @@
         const ms = parseTimestampMs(r.timestamp_utc);
         if (isFinite(ms)) rowByTs.set(ms, r);
       });
-      const derivedRows = sortNewestFirst(
+      const derivedRows = dedupeRowsByMinute(
         pts.map((p) => {
           const ms = parseTimestampMs(p.ts);
           return rowByTs.get(ms) || { timestamp_utc: p.ts, metric: metricName, depth_level: null, value: p.v, unit: metricUnit };
@@ -831,7 +834,7 @@
       displayDevRows = derivedRows.slice((safePage - 1) * devPageSize, safePage * devPageSize);
     } else {
       renderPagination(tbl.total || 0, tbl.page || state.page);
-      displayDevRows = sortNewestFirst(tbl.rows || [], (r) => r.timestamp_utc);
+      displayDevRows = dedupeRowsByMinute(tbl.rows || [], (r) => r.timestamp_utc);
     }
     const emptyDevMsg = state.filterDate
       ? `Không có dữ liệu ngày ${escapeHtml(formatVnDateDisplay(state.filterDate))}`
@@ -920,7 +923,8 @@
       btn.addEventListener("click", () => {
         state.metric = btn.dataset.fcMetric;
         state.page = 1;
-        refreshModule();
+        state.lastTableSig = "";
+        refreshModule({ skipBundleRefetch: state.mode === "composite" });
       });
     });
 
@@ -989,6 +993,7 @@
     const emptyFcMsg = state.filterDate
       ? `Không có dữ liệu dự báo ngày ${escapeHtml(formatVnDateDisplay(state.filterDate))}`
       : "Không có dữ liệu dự báo";
+    state.lastTableSig = "";
     $("standaloneTableHead").innerHTML = `<tr><th>Thời gian (UTC+7)</th><th title="Trạng thái thời tiết tổng hợp">Thời tiết</th><th title="${escapeHtml(fm.tooltip)}">${escapeHtml(fm.title)}</th><th>Đơn vị</th><th title="Lượng mưa trong 1 giờ">Lượng mưa (1 giờ)</th><th title="Tốc độ gió trung bình">Tốc độ gió TB</th></tr>`;
     $("standaloneTableBody").innerHTML = displayFcRows.map((r) => `
       <tr>
@@ -1064,11 +1069,12 @@
           state.metric = "";
           state.page = 1;
           state.filterDate = "";
+          state.lastTableSig = "";
           const dInput = $("standaloneDateSearch");
           if (dInput) dInput.value = "";
           closeMobileMenu();
           renderCompositeSidebar(state.compositeBundle);
-          refreshModule();
+          refreshModule({ skipBundleRefetch: true });
         });
       });
     }
@@ -1086,50 +1092,136 @@
           state.metric = "temperature";
           state.page = 1;
           state.filterDate = "";
+          state.lastTableSig = "";
           const dInput = $("standaloneDateSearch");
           if (dInput) dInput.value = "";
           closeMobileMenu();
           renderCompositeSidebar(state.compositeBundle);
-          refreshModule();
+          refreshModule({ skipBundleRefetch: true });
         });
       });
     }
   }
 
-  async function refreshModule() {
+  let lastBgFetchMs = 0;
+
+  function clearPairSkeleton() {
+    if (state.skeletonTimer) {
+      clearTimeout(state.skeletonTimer);
+      state.skeletonTimer = 0;
+    }
+    const card = $("standalonePairCard");
+    if (card) {
+      card.classList.remove("is-loading");
+      card.setAttribute("aria-busy", "false");
+    }
+  }
+
+  function schedulePairSkeleton() {
+    if (state.skeletonTimer) {
+      clearTimeout(state.skeletonTimer);
+      state.skeletonTimer = 0;
+    }
+    const card = $("standalonePairCard");
+    if (!card) return;
+    state.skeletonTimer = setTimeout(() => {
+      state.skeletonTimer = 0;
+      const el = $("standalonePairCard");
+      if (el) {
+        el.classList.add("is-loading");
+        el.setAttribute("aria-busy", "true");
+      }
+    }, 120);
+  }
+
+  async function refreshModule(opts = {}) {
     if (!state.token || !state.mode) return;
+    const isBg = Boolean(opts && opts.background);
+    if (isBg) {
+      if (document.hidden || state.activeAbort) return;
+      const nowMs = Date.now();
+      if (nowMs - lastBgFetchMs < BG_REFRESH_MIN_MS) return;
+      lastBgFetchMs = nowMs;
+    } else if (state.activeAbort) {
+      state.activeAbort.abort();
+      state.activeAbort = null;
+    }
+
+    const reqSeq = ++state.refreshSeq;
+    const ctrl = new AbortController();
+    state.activeAbort = ctrl;
+
+    const applyViewPayload = (kind, payload, forceTableReset) => {
+      state.data = payload;
+      $("standaloneError").style.display = "none";
+      if (forceTableReset) state.lastTableSig = "";
+      const prevX = window.scrollX;
+      const prevY = window.scrollY;
+      if (kind === "devices") renderDeviceView(payload);
+      else renderForecastView(payload);
+      $("standaloneUpdatedAt").textContent = `${window.ERPTime.nowTime()} UTC+7`;
+      window.ERPIcons.refresh();
+      if (Math.abs(window.scrollY - prevY) > 2) {
+        window.scrollTo(prevX, prevY);
+      }
+    };
 
     try {
       let targetKind = state.mode;
       let targetToken = state.token;
+      const skipBundle = Boolean(opts && opts.skipBundleRefetch && state.compositeBundle);
 
       if (state.mode === "composite") {
-        const cmpRes = await fetch(`/api/tbsgagtech/v1/modules/composite/${encodeURIComponent(state.token)}`);
-        if (!cmpRes.ok) {
-          const prob = await cmpRes.json().catch(() => ({}));
-          throw new Error(prob.detail || `HTTP ${cmpRes.status} (${prob.title || "COMPOSITE_DENIED"})`);
-        }
-        const bundle = await cmpRes.json();
-        state.compositeBundle = bundle;
+        if (skipBundle) {
+          if (!state.activeCompositeItem) {
+            throw new Error("API tổng hợp không có thiết bị hoặc điểm dự báo khả dụng.");
+          }
+          targetKind = state.activeCompositeItem.kind;
+          targetToken = state.activeCompositeItem.token;
+        } else {
+          const cmpRes = await fetch(`/api/tbsgagtech/v1/modules/composite/${encodeURIComponent(state.token)}`, { signal: ctrl.signal });
+          if (reqSeq !== state.refreshSeq) return;
+          if (!cmpRes.ok) {
+            const prob = await cmpRes.json().catch(() => ({}));
+            throw new Error(prob.detail || `HTTP ${cmpRes.status} (${prob.title || "COMPOSITE_DENIED"})`);
+          }
+          const bundle = await cmpRes.json();
+          if (reqSeq !== state.refreshSeq) return;
+          state.compositeBundle = bundle;
 
-        const allDevs = Array.isArray(bundle.devices) ? bundle.devices : [];
-        const allFcs = Array.isArray(bundle.forecasts) ? bundle.forecasts : [];
-        const stillValid = state.activeCompositeItem && (
-          (state.activeCompositeItem.kind === "devices" && allDevs.some((d) => d.token === state.activeCompositeItem.token)) ||
-          (state.activeCompositeItem.kind === "forecast" && allFcs.some((f) => f.token === state.activeCompositeItem.token))
-        );
-        if (!stillValid) {
-          if (allDevs.length) state.activeCompositeItem = { kind: "devices", token: allDevs[0].token };
-          else if (allFcs.length) state.activeCompositeItem = { kind: "forecast", token: allFcs[0].token };
-          else state.activeCompositeItem = null;
+          const allDevs = Array.isArray(bundle.devices) ? bundle.devices : [];
+          const allFcs = Array.isArray(bundle.forecasts) ? bundle.forecasts : [];
+          const stillValid = state.activeCompositeItem && (
+            (state.activeCompositeItem.kind === "devices" && allDevs.some((d) => d.token === state.activeCompositeItem.token)) ||
+            (state.activeCompositeItem.kind === "forecast" && allFcs.some((f) => f.token === state.activeCompositeItem.token))
+          );
+          if (!stillValid) {
+            if (allDevs.length) state.activeCompositeItem = { kind: "devices", token: allDevs[0].token };
+            else if (allFcs.length) state.activeCompositeItem = { kind: "forecast", token: allFcs[0].token };
+            else state.activeCompositeItem = null;
+          }
+          renderCompositeSidebar(bundle);
+          renderCompositeComparison(bundle);
+          if (!state.activeCompositeItem) {
+            throw new Error("API tổng hợp không có thiết bị hoặc điểm dự báo khả dụng.");
+          }
+          targetKind = state.activeCompositeItem.kind;
+          targetToken = state.activeCompositeItem.token;
         }
-        renderCompositeSidebar(bundle);
-        renderCompositeComparison(bundle);
-        if (!state.activeCompositeItem) {
-          throw new Error("API tổng hợp không có thiết bị hoặc điểm dự báo khả dụng.");
+      }
+
+      const pageSize = getTablePageSize();
+      const cacheKey = `${targetKind}:${targetToken}:${state.metric || ""}:${state.page}:${pageSize}`;
+      if (!isBg) {
+        if (state.itemCache.has(cacheKey)) {
+          clearPairSkeleton();
+          applyViewPayload(targetKind, state.itemCache.get(cacheKey), true);
+        } else {
+          schedulePairSkeleton();
         }
-        targetKind = state.activeCompositeItem.kind;
-        targetToken = state.activeCompositeItem.token;
+      }
+      if (state.mode === "composite" && skipBundle && !isBg) {
+        renderCompositeComparison(state.compositeBundle);
       }
 
       const base = targetKind === "devices"
@@ -1138,32 +1230,36 @@
       const params = new URLSearchParams();
       if (state.metric) params.set("metric", state.metric);
       params.set("page", String(state.page));
-      params.set("page_size", String(getTablePageSize()));
+      params.set("page_size", String(pageSize));
       if (targetKind === "devices") params.set("hours", "720");
 
-      const res = await fetch(`${base}?${params.toString()}`);
+      const res = await fetch(`${base}?${params.toString()}`, { signal: ctrl.signal });
+      if (reqSeq !== state.refreshSeq) return;
       if (!res.ok) {
         const prob = await res.json().catch(() => ({}));
         throw new Error(prob.detail || `HTTP ${res.status} (${prob.title || "ACCESS_DENIED"})`);
       }
       const data = await res.json();
-      state.data = data;
-      $("standaloneError").style.display = "none";
+      if (reqSeq !== state.refreshSeq) return;
 
-      const prevX = window.scrollX;
-      const prevY = window.scrollY;
-      if (targetKind === "devices") renderDeviceView(data);
-      else renderForecastView(data);
-
-      $("standaloneUpdatedAt").textContent = `${window.ERPTime.nowTime()} UTC+7`;
-      window.ERPIcons.refresh();
-      if (Math.abs(window.scrollY - prevY) > 2) {
-        window.scrollTo(prevX, prevY);
+      if (state.itemCache.size >= 60 && !state.itemCache.has(cacheKey)) {
+        const oldestKey = state.itemCache.keys().next().value;
+        state.itemCache.delete(oldestKey);
       }
+      state.itemCache.set(cacheKey, data);
+
+      clearPairSkeleton();
+      applyViewPayload(targetKind, data, false);
     } catch (err) {
+      if ((err && err.name === "AbortError") || reqSeq !== state.refreshSeq) return;
+      clearPairSkeleton();
       $("standaloneError").textContent = `Module Security / Sync Error: ${err.message}`;
       $("standaloneError").style.display = "block";
       notifyToast("error", "Lỗi đồng bộ module", err.message);
+    } finally {
+      if (reqSeq === state.refreshSeq) {
+        state.activeAbort = null;
+      }
     }
   }
 
@@ -1218,6 +1314,23 @@
       });
       state.comparePage = Math.ceil(state.comparePairs.length / getTablePageSize());
       renderCompositeComparison(state.compositeBundle);
+    });
+  }
+
+  if ($("compareMetricScopeBtn")) {
+    $("compareMetricScopeBtn").addEventListener("click", () => {
+      state.compareMetricOnly = !state.compareMetricOnly;
+      state.comparePage = 1;
+      renderCompositeComparison(state.compositeBundle);
+    });
+  }
+
+  if ($("exportCompareExcelBtn")) {
+    $("exportCompareExcelBtn").addEventListener("click", () => {
+      if (!state.token || state.mode !== "composite") return;
+      const url = `/api/tbsgagtech/v1/modules/composite/compare/export.csv?token=${encodeURIComponent(state.token)}&metric=all&hours=720`;
+      window.open(url, "_blank", "noopener");
+      notifyToast("info", "Đang xuất file Excel", "Xuất toàn bộ dữ liệu so sánh đã lưu (CSV UTF-8 BOM).");
     });
   }
 
@@ -1504,11 +1617,11 @@
     es.addEventListener("connected", () => {
       $("standaloneLiveBadge").className = "status-pill live";
     });
-    es.addEventListener("sync_update", () => refreshModule());
+    es.addEventListener("sync_update", () => refreshModule({ background: true }));
     es.onerror = () => {
       $("standaloneLiveBadge").className = "status-pill connecting";
     };
-    setInterval(() => refreshModule(), AUTO_POLL_MS);
+    setInterval(() => refreshModule({ background: true }), AUTO_POLL_MS);
   }
 
   async function checkModuleAuthAndBoot() {

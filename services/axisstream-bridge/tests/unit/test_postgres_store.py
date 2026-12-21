@@ -336,3 +336,44 @@ def test_ut_076_hardening_ratelimit_migration_and_dockerfile() -> None:
     reqs_dev = (bridge_dir / "requirements-dev.txt").read_text(encoding="utf-8").lower()
     assert "pytest" in reqs_dev
     assert "respx" in reqs_dev
+
+
+def test_ut_078_telemetry_history_returns_newest_window_when_capped(tmp_path: Path) -> None:
+    from datetime import timedelta
+    from axisstream_bridge.infrastructure.storage.state_store import SqliteStateStore
+
+    store = SqliteStateStore(str(tmp_path / "hist_newest.db"))
+    base = datetime.now(timezone.utc) - timedelta(hours=20)
+    readings = [
+        SimpleNamespace(
+            device_id="dev-ts",
+            external_id="EXT-TS",
+            source_code="weather",
+            metric="temperature",
+            depth_level=None,
+            value=20.0 + i,
+            unit="°C",
+            timestamp_utc=base + timedelta(hours=i),
+        )
+        for i in range(10)
+    ]
+    assert store.save_telemetry_readings("proj-ts", readings) == 10
+
+    got_dev = store.query_telemetry_history("proj-ts", device_id="dev-ts", hours=720, limit=4)
+    assert len(got_dev) == 4
+    assert [r["value"] for r in got_dev] == [26.0, 27.0, 28.0, 29.0]
+
+    got_proj = store.query_telemetry_history("proj-ts", device_id=None, hours=720, limit=4)
+    assert len(got_proj) == 4
+    assert [r["value"] for r in got_proj] == [26.0, 27.0, 28.0, 29.0]
+
+    pg_store_src = (
+        Path(__file__).resolve().parents[2]
+        / "src"
+        / "axisstream_bridge"
+        / "infrastructure"
+        / "storage"
+        / "postgres_store.py"
+    ).read_text(encoding="utf-8")
+    assert pg_store_src.count("ORDER BY timestamp_utc DESC") >= 4
+    assert pg_store_src.count("ORDER BY timestamp_utc ASC") >= 4

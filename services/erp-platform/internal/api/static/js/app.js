@@ -1,6 +1,6 @@
 /* AxisTech ERP Main Application Controller (Pure Lucide + Enterprise 3-Step Flow + Security Posture) */
 (() => {
-  const MAX_SERIES_POINTS = 48;
+  const MAX_SERIES_POINTS = 600;
   const PAGE_SIZE = 5;
   const API_MODULE_PAGE_SIZE = 5;
   const ACCESS_PAGE_SIZE = 5;
@@ -85,7 +85,10 @@
     accessSummary: null,
     dailyReports: null,
     selectedReportId: "",
-    seriesHistory: {}, // { deviceId: { seriesKey: [{ t, v, label, unit }] } }
+    seriesHistory: {}, // { deviceId: { seriesKey: [{ t, ts, ms, v, label, unit }] } }
+    seriesIndex: {}, // { deviceId: { seriesKey: Map(key -> point) } }
+    historyLoadedForProject: "",
+    dirtyTabs: new Set(),
   };
 
   document.documentElement.dataset.theme = state.theme;
@@ -530,18 +533,49 @@
     return `${p.name} (${p.organisation?.schema_name || "tbncorp"})`;
   }
 
-  function pushSeriesPoint(deviceId, key, label, unit, timeLabel, value, rawTs) {
-    const num = Number(value);
-    if (!deviceId || !isFinite(num)) return;
+  function ensureSeriesBucket(deviceId, key) {
     if (!state.seriesHistory[deviceId]) state.seriesHistory[deviceId] = {};
     if (!state.seriesHistory[deviceId][key]) state.seriesHistory[deviceId][key] = [];
-    const buf = state.seriesHistory[deviceId][key];
+    if (!state.seriesIndex[deviceId]) state.seriesIndex[deviceId] = {};
+    if (!state.seriesIndex[deviceId][key]) state.seriesIndex[deviceId][key] = new Map();
+    return { buf: state.seriesHistory[deviceId][key], idx: state.seriesIndex[deviceId][key] };
+  }
+
+  function pushSeriesPoint(deviceId, key, label, unit, timeLabel, value, rawTs, skipSort = false) {
+    const num = Number(value);
+    if (!deviceId || !isFinite(num)) return false;
+    const { buf, idx } = ensureSeriesBucket(deviceId, key);
     const tStr = String(timeLabel || window.ERPTime.nowTime());
     const tsVal = rawTs != null && rawTs !== "" ? rawTs : Date.now();
-    const prev = buf[buf.length - 1];
-    if (prev && prev.t === tStr && Math.abs(prev.v - num) < 1e-6) return;
-    buf.push({ t: tStr, ts: tsVal, v: num, label, unit: unit || "" });
-    if (buf.length > MAX_SERIES_POINTS) buf.shift();
+    const tsMs = parseTimestampMs(tsVal);
+    const hasMs = isFinite(tsMs);
+    const mapKey = hasMs ? `m:${tsMs}` : `t:${tStr}`;
+
+    const existing = idx.get(mapKey);
+    if (existing) {
+      existing.v = num;
+      existing.t = tStr;
+      existing.ts = tsVal;
+      existing.label = label;
+      existing.unit = unit || "";
+      return false;
+    }
+    const point = { t: tStr, ts: tsVal, ms: hasMs ? tsMs : NaN, v: num, label, unit: unit || "" };
+    idx.set(mapKey, point);
+    buf.push(point);
+    if (!skipSort) {
+      if (hasMs && buf.length > 1 && isFinite(buf[buf.length - 2].ms) && tsMs < buf[buf.length - 2].ms) {
+        buf.sort((a, b) => (isFinite(a.ms) && isFinite(b.ms) ? a.ms - b.ms : 0));
+      }
+      if (buf.length > MAX_SERIES_POINTS) {
+        const dropped = buf.splice(0, buf.length - MAX_SERIES_POINTS);
+        dropped.forEach((dp) => {
+          const dk = isFinite(dp.ms) ? `m:${dp.ms}` : `t:${dp.t}`;
+          if (idx.get(dk) === dp) idx.delete(dk);
+        });
+      }
+    }
+    return true;
   }
 
   const EXCHANGE_COLUMN_SPECS = [
@@ -624,24 +658,30 @@
       });
     }
 
-    // Record ALL snapshot readings cleanly (AxisTech weather/soil/water/gateway metrics + power)
-    const sampleTime = state.seriesHistory[snap.device_id] ? nowTag : baseTime;
-    const snapTs = snap.latest_timestamp_utc || Date.now();
+    // Record ALL snapshot readings using their actual timestamps (never wall-clock nowTag)
+    const snapTs = snap.latest_timestamp_utc || "";
+    const snapTimeLabel = snapTs && isFinite(parseTimestampMs(snapTs))
+      ? window.ERPTime.formatShortDateTime(snapTs, baseTime)
+      : "";
     (snap.readings || []).forEach((r) => {
       if (r.value == null) return;
+      const rTs = r.timestamp_utc || snapTs;
+      if (!rTs || !isFinite(parseTimestampMs(rTs))) return;
+      const rTimeLabel = window.ERPTime.formatShortDateTime(rTs, baseTime);
       const key = r.depth_level ? `${r.metric}_d${r.depth_level}` : r.metric;
       const lbl = window.ERPIcons.getMetricMeta(r.metric, r.depth_level).label;
-      pushSeriesPoint(snap.device_id, key, lbl, r.unit || "", sampleTime, r.value, r.timestamp_utc || snapTs);
+      pushSeriesPoint(snap.device_id, key, lbl, r.unit || "", rTimeLabel, r.value, rTs);
     });
-    if (snap.metadata?.battery_level != null) {
-      pushSeriesPoint(snap.device_id, "battery_pct", "Battery Charge", "%", sampleTime, snap.metadata.battery_level, snapTs);
+    if (snapTimeLabel && snap.metadata?.battery_level != null) {
+      pushSeriesPoint(snap.device_id, "battery_pct", "Battery Charge", "%", snapTimeLabel, snap.metadata.battery_level, snapTs);
     }
-    if (snap.metadata?.signal_strength_dbm != null) {
-      pushSeriesPoint(snap.device_id, "signal_dbm", "Signal Strength RSSI", "dBm", sampleTime, snap.metadata.signal_strength_dbm, snapTs);
+    if (snapTimeLabel && snap.metadata?.signal_strength_dbm != null) {
+      pushSeriesPoint(snap.device_id, "signal_dbm", "Signal Strength RSSI", "dBm", snapTimeLabel, snap.metadata.signal_strength_dbm, snapTs);
     }
   }
 
   function ingestHistoryReadings(readings = []) {
+    const touched = new Set();
     (readings || []).forEach((r) => {
       if (!r || !r.device_id || r.value == null) return;
       const key = r.depth_level ? `${r.metric}_d${r.depth_level}` : r.metric;
@@ -650,7 +690,21 @@
         : (SINGLE_METRIC_META[r.metric]?.title || r.metric);
       const rawTs = String(r.timestamp_utc || r.recorded_at || "");
       const timeLabel = window.ERPTime.formatShortDateTime(r.timestamp_utc || r.recorded_at, rawTs);
-      pushSeriesPoint(r.device_id, key, lbl, r.unit || "", timeLabel, r.value, rawTs);
+      if (pushSeriesPoint(r.device_id, key, lbl, r.unit || "", timeLabel, r.value, rawTs, true)) {
+        touched.add(`${r.device_id}\0${key}`);
+      }
+    });
+    touched.forEach((tk) => {
+      const [did, key] = tk.split("\0");
+      const { buf, idx } = ensureSeriesBucket(did, key);
+      buf.sort((a, b) => (isFinite(a.ms) && isFinite(b.ms) ? a.ms - b.ms : 0));
+      if (buf.length > MAX_SERIES_POINTS) {
+        const dropped = buf.splice(0, buf.length - MAX_SERIES_POINTS);
+        dropped.forEach((dp) => {
+          const dk = isFinite(dp.ms) ? `m:${dp.ms}` : `t:${dp.t}`;
+          if (idx.get(dk) === dp) idx.delete(dk);
+        });
+      }
     });
   }
 
@@ -778,6 +832,12 @@
     if (window.U417Sidebar) window.U417Sidebar.setActive(tabName);
     document.querySelectorAll(".tab-panel").forEach((p) => p.classList.toggle("active", p.id === `tab-${tabName}`));
     syncBrowserUrl(tabName, opts);
+    if (state.dash && state.dirtyTabs.has(tabName)) {
+      renderTabByName(tabName, {});
+      state.dirtyTabs.delete(tabName);
+      const activePanel = $(`tab-${tabName}`);
+      if (activePanel) window.ERPIcons.refresh(activePanel);
+    }
     if (tabName === "overview") {
       overviewMap.invalidateSize();
       setTimeout(() => renderCascadingStep3(), 40);
@@ -1951,7 +2011,15 @@
         else $("apiModuleChartBadge").textContent = `${latestV} ${metricUnit}`.trim();
       }
 
-      const sortedPts = sortNewestFirst(points, (pt) => pt.ts || pt.t);
+      const sortedRaw = sortNewestFirst(points, (pt) => pt.ts || pt.t);
+      const seenMin = new Set();
+      const sortedPts = [];
+      for (const pt of sortedRaw) {
+        const minLbl = formatTableDateTime(pt.ts || pt.t, "");
+        if (minLbl && seenMin.has(minLbl)) continue;
+        if (minLbl) seenMin.add(minLbl);
+        sortedPts.push(pt);
+      }
       const safePage = renderTablePagination(
         $("apiModulePagination"),
         sortedPts.length,
@@ -3093,42 +3161,92 @@
     window.ERPIcons.refresh();
   }
 
+  function renderTabByName(tabName, opts = {}) {
+    if (!state.dash) return;
+    switch (tabName) {
+      case "overview":
+        renderOverview(state.dash);
+        overviewMap.render({
+          fields: state.fields,
+          devices: state.dash.devices || [],
+          snapshots: state.dash.snapshots || [],
+          assets: state.assets,
+        }, state.projectId);
+        break;
+      case "telemetry":
+        renderTelemetry(state.dash);
+        break;
+      case "forecast":
+        renderForecast(state.forecast);
+        break;
+      case "fields":
+      case "assets":
+        renderFieldsAndAssets(state.fields, state.assets, state.dash.providers || []);
+        if (tabName === "fields") {
+          fullMap.render({
+            fields: state.fields,
+            devices: state.dash.devices || [],
+            snapshots: state.dash.snapshots || [],
+            assets: state.assets,
+          }, state.projectId);
+        }
+        break;
+      case "incidents":
+        renderAlertsOnly(state.incidents, state.policies, state.alertHistory);
+        break;
+      case "audit":
+        renderAudit(state.audit, state.security || state.dash.security || {});
+        renderPhase2Governance(opts);
+        break;
+      case "api-module":
+        renderApiModuleDevice();
+        renderPhase2Governance(opts);
+        break;
+      default:
+        renderOverview(state.dash);
+        break;
+    }
+  }
+
   function rerenderAllViews(opts = {}) {
     if (!state.dash) return;
     const prevX = window.scrollX;
     const prevY = window.scrollY;
-    renderOverview(state.dash);
-    renderTelemetry(state.dash);
-    renderForecast(state.forecast);
-    renderFieldsAndAssets(state.fields, state.assets, state.dash.providers || []);
-    renderAlertsOnly(state.incidents, state.policies, state.alertHistory);
-    renderAudit(state.audit, state.security || state.dash.security || {});
-    renderPhase2Governance(opts);
-    renderApiModuleDevice();
-
-    const mapPayload = {
-      fields: state.fields,
-      devices: state.dash.devices || [],
-      snapshots: state.dash.snapshots || [],
-      assets: state.assets,
-    };
-    overviewMap.render(mapPayload, state.projectId);
-    fullMap.render(mapPayload, state.projectId);
-    window.ERPIcons.refresh();
+    const allTabs = ["overview", "telemetry", "forecast", "fields", "assets", "incidents", "audit", "api-module"];
+    allTabs.forEach((t) => {
+      if (t !== state.activeTab) state.dirtyTabs.add(t);
+    });
+    renderTabByName(state.activeTab, opts);
+    state.dirtyTabs.delete(state.activeTab);
+    // Keep incident sidebar badge up to date without re-rendering hidden panels
+    const openInc = (state.incidents || []).filter((i) => i.status === "OPEN").length;
+    const incBadge = $("u417IncidentBadge");
+    if (incBadge) {
+      incBadge.textContent = String(openInc);
+      incBadge.hidden = openInc <= 0;
+    }
+    const activePanel = $(`tab-${state.activeTab}`) || document;
+    window.ERPIcons.refresh(activePanel);
     if (Math.abs(window.scrollY - prevY) > 2) {
       window.scrollTo(prevX, prevY);
     }
-    window.requestAnimationFrame(() => {
-      if (Math.abs(window.scrollY - prevY) > 2) {
-        window.scrollTo(prevX, prevY);
-      }
-    });
   }
 
   let isRefreshingAll = false;
   let pendingRefreshAll = false;
+  let lastBgRefreshMs = 0;
+  const TABLE_BG_REFRESH_MS = 60000;
 
-  async function refreshAll() {
+  async function refreshAll(opts = {}) {
+    if (opts && opts.background) {
+      if (document.hidden) return;
+      const nowMs = Date.now();
+      if (nowMs - lastBgRefreshMs < TABLE_BG_REFRESH_MS) return;
+      lastBgRefreshMs = nowMs;
+    } else {
+      lastBgRefreshMs = Date.now();
+    }
+    if (opts.forceHistory) state.historyLoadedForProject = "";
     if (isRefreshingAll) {
       pendingRefreshAll = true;
       return;
@@ -3159,6 +3277,7 @@
 
     const pq = `?project_id=${encodeURIComponent(state.projectId)}`;
     const accessSeq = ++accessFetchSeq;
+    const needsHistory = state.historyLoadedForProject !== state.projectId;
     const [fields, assets, policies, alertHistory, incidents, forecast, audit, hist, sec, modCatalog, tokenPol, accessSum, dailyRep] = await Promise.all([
       api(`/api/erp/v1/fields${pq}`),
       api(`/api/erp/v1/assets${pq}`),
@@ -3167,7 +3286,7 @@
       api(`/api/erp/v1/incidents${pq}`),
       api(`/api/erp/v1/forecast${pq}`),
       api(`/api/erp/v1/audit?limit=200`),
-      api(`/api/erp/v1/telemetry/history${pq}&hours=720`).catch(() => ({ data: [] })),
+      needsHistory ? api(`/api/erp/v1/telemetry/history${pq}&hours=720`).catch(() => ({ data: [] })) : Promise.resolve(null),
       api(`/api/erp/v1/security/status`).catch(() => dash.security || null),
       api(`/api/tbsgagtech/v1/modules/catalog`).catch(() => ({ devices: [], forecasts: [] })),
       api(`/api/erp/v1/tokens/policy`).catch(() => null),
@@ -3201,7 +3320,10 @@
       }
     }
 
-    ingestHistoryReadings(hist.data || []);
+    if (hist && Array.isArray(hist.data)) {
+      ingestHistoryReadings(hist.data);
+      state.historyLoadedForProject = state.projectId;
+    }
     (dash.snapshots || []).forEach((s) => recordDeviceSnapshotSeries(s, []));
 
     rerenderAllViews({ skipAccessMonitor: !isCurrentAccess });
@@ -3432,6 +3554,39 @@
       }
     });
   }
+  if ($("erpExportCompareExcelBtn")) {
+    $("erpExportCompareExcelBtn").addEventListener("click", () => {
+      const tok = state.compositeActiveBundle?.token || "";
+      if (!tok) {
+        notifyToast("warn", "Chưa chọn API Tổng hợp", "Vui lòng chọn một API Tổng hợp trước khi xuất Excel.");
+        return;
+      }
+      const url = `/api/tbsgagtech/v1/modules/composite/compare/export.csv?token=${encodeURIComponent(tok)}&hours=720`;
+      window.open(url, "_blank", "noopener");
+      notifyToast("info", "Đang xuất file Excel", "File CSV chuẩn UTF-8 BOM sẽ tự tải xuống.");
+    });
+  }
+  if ($("importTelemetryCsvBtn") && $("importTelemetryCsvInput")) {
+    $("importTelemetryCsvBtn").addEventListener("click", () => $("importTelemetryCsvInput").click());
+    $("importTelemetryCsvInput").addEventListener("change", async (ev) => {
+      const file = ev.target.files?.[0];
+      if (!file) return;
+      const fd = new FormData();
+      fd.append("file", file);
+      try {
+        const pq = state.projectId ? `?project_id=${encodeURIComponent(state.projectId)}` : "";
+        const resp = await fetch(`/api/erp/v1/telemetry/import-csv${pq}`, { method: "POST", body: fd });
+        const data = await resp.json().catch(() => ({}));
+        if (!resp.ok) throw new Error(data.detail || `HTTP ${resp.status}`);
+        notifyToast("success", "Đã nhập CSV thiết bị", `${data.rows_parsed || 0} dòng (${data.readings_inserted || 0} bản ghi mới) cho ${data.device_name || data.external_id}`);
+        await refreshAll({ forceHistory: true });
+      } catch (err) {
+        notifyToast("error", "Nhập CSV thất bại", err.message);
+      } finally {
+        ev.target.value = "";
+      }
+    });
+  }
   if ($("erpCompositeRegForm")) {
     $("erpCompositeRegForm").addEventListener("submit", async (e) => {
       e.preventDefault();
@@ -3612,7 +3767,7 @@
     $("sseStatus").className = "status-pill live";
     window.ERPIcons.refresh();
   });
-  es.addEventListener("sync_update", () => refreshAll());
+  es.addEventListener("sync_update", () => refreshAll({ background: true }));
   es.addEventListener("incident_update", () => refreshAll());
   es.onerror = () => {
     $("sseStatus").innerHTML = `<i data-lucide="radio"></i><span>SSE RECONNECTING</span>`;

@@ -44,30 +44,84 @@ window.ERPCharts = (() => {
     if (pulseRafId || prefersReducedMotion() || typeof requestAnimationFrame !== "function") return;
     const tick = (nowMs) => {
       pulseRafId = 0;
-      if (prefersReducedMotion()) return;
+      if (prefersReducedMotion() || document.hidden) return;
       let hasActive = false;
-      if (!document.hidden && nowMs - lastPulseDrawMs >= 36) {
-        lastPulseDrawMs = nowMs;
-        activeRealtimeCanvases.forEach((cv) => {
-          if (!cv.isConnected) {
-            activeRealtimeCanvases.delete(cv);
-            return;
-          }
-          const st = realtimeStateMap.get(cv);
-          if (!st || !st.opts || !st.lastPointPos || st.isPanning) return;
-          const animatingAxis = st.axisAnim && nowMs < st.axisAnim.endMs;
-          const animatingDelta = st.deltaCallout && nowMs < st.deltaCallout.endMs;
-          if (animatingAxis || animatingDelta || (st.opts.livePulse !== false)) {
-            hasActive = true;
-            drawRealtimeCanvas(cv, st, nowMs);
-          }
-        });
-      } else if (activeRealtimeCanvases.size > 0) {
+      let hasFastAnim = false;
+      const vh = window.innerHeight || 800;
+      const elapsed = nowMs - lastPulseDrawMs;
+      const allowIdleDraw = elapsed >= 140;
+      const allowFastDraw = elapsed >= 36;
+      activeRealtimeCanvases.forEach((cv) => {
+        if (!cv.isConnected) {
+          activeRealtimeCanvases.delete(cv);
+          return;
+        }
+        const st = realtimeStateMap.get(cv);
+        if (!st || !st.opts || !st.lastPointPos || st.isPanning) return;
+        const animatingAxis = Boolean(st.axisAnim && nowMs < st.axisAnim.endMs);
+        const animatingDelta = Boolean(st.deltaCallout && nowMs < st.deltaCallout.endMs);
+        const wantsPulse = st.opts.livePulse !== false;
+        if (!animatingAxis && !animatingDelta && !wantsPulse) return;
         hasActive = true;
+        if (animatingAxis || animatingDelta) hasFastAnim = true;
+        if (!cv.offsetParent) return;
+        const rect = cv.getBoundingClientRect();
+        if (rect.width < 10 || rect.bottom < -40 || rect.top > vh + 40) return;
+        if ((animatingAxis || animatingDelta) ? allowFastDraw : allowIdleDraw) {
+          lastPulseDrawMs = nowMs;
+          drawRealtimeCanvas(cv, st, nowMs);
+        }
+      });
+      if (hasActive) {
+        if (hasFastAnim) {
+          pulseRafId = requestAnimationFrame(tick);
+        } else {
+          pulseRafId = setTimeout(() => {
+            pulseRafId = requestAnimationFrame(tick);
+          }, 140);
+        }
       }
-      if (hasActive) pulseRafId = requestAnimationFrame(tick);
     };
     pulseRafId = requestAnimationFrame(tick);
+  }
+
+  if (typeof document !== "undefined" && typeof document.addEventListener === "function") {
+    document.addEventListener("visibilitychange", () => {
+      if (!document.hidden && activeRealtimeCanvases.size > 0) {
+        ensurePulseTicker();
+      }
+    });
+  }
+
+  function decimatePointsForDraw(points, maxBuckets = 240) {
+    if (!Array.isArray(points) || points.length <= maxBuckets + 20) return points;
+    const out = [points[0]];
+    const innerLen = points.length - 2;
+    const bucketSize = innerLen / Math.max(1, Math.floor(maxBuckets / 2));
+    for (let b = 0; b < Math.floor(maxBuckets / 2); b++) {
+      const start = 1 + Math.floor(b * bucketSize);
+      const end = Math.min(points.length - 1, 1 + Math.floor((b + 1) * bucketSize));
+      if (start >= end) continue;
+      let minIdx = start;
+      let maxIdx = start;
+      let minVal = Number(points[start]?.v);
+      let maxVal = minVal;
+      for (let i = start + 1; i < end; i++) {
+        const v = Number(points[i]?.v);
+        if (!isFinite(v)) continue;
+        if (!isFinite(minVal) || v < minVal) { minVal = v; minIdx = i; }
+        if (!isFinite(maxVal) || v > maxVal) { maxVal = v; maxIdx = i; }
+      }
+      if (minIdx === maxIdx) {
+        out.push(points[minIdx]);
+      } else if (minIdx < maxIdx) {
+        out.push(points[minIdx], points[maxIdx]);
+      } else {
+        out.push(points[maxIdx], points[minIdx]);
+      }
+    }
+    out.push(points[points.length - 1]);
+    return out;
   }
 
   function escapeHtml(val) {
@@ -1377,7 +1431,7 @@ window.ERPCharts = (() => {
       }
       sIdx = clamp(sIdx, 0, lastIdx);
       eIdx = clamp(eIdx, sIdx, lastIdx);
-      return { ...s, visiblePoints: s.points.slice(sIdx, eIdx + 1) };
+      return { ...s, visiblePoints: decimatePointsForDraw(s.points.slice(sIdx, eIdx + 1), 240) };
     });
 
     const isWindDir = opts.chartType === "wind_direction";

@@ -152,3 +152,25 @@ type IPAccessSummaryRow struct {
 	DeniedHits      int64     `json:"denied_hits"`
 	LastAccessedUTC time.Time `json:"last_accessed_utc"`
 }
+
+// CompositeCompareRecord persists a time-aligned Device vs Forecast comparison point in the database.
+type CompositeCompareRecord struct {
+	ID              string    `json:"id"`
+	ModuleToken     string    `json:"module_token"`
+	SourceA         string    `json:"source_a"`
+	SourceAName     string    `json:"source_a_name"`
+	MetricA         string    `json:"metric_a"`
+	SourceB         string    `json:"source_b"`
+	SourceBName     string    `json:"source_b_name"`
+	MetricB         string    `json:"metric_b"`
+	DeviceTimeUTC   string    `json:"device_time_utc"`
+	ForecastTimeUTC string    `json:"forecast_time_utc"`
+	ValueA          *float64  `json:"value_a,omitempty"`
+	UnitA           string    `json:"unit_a"`
+	ValueB          *float64  `json:"value_b,omitempty"`
+	UnitB           string    `json:"unit_b"`
+	AbsDiff         float64   `json:"abs_diff"`
+	PctDiff         float64   `json:"pct_diff"`
+	Missing         bool      `json:"missing"`
+	RecordedAtUTC   time.Time `json:"recorded_at_utc"`
+}

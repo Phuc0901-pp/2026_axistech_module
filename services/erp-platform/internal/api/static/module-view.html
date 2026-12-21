@@ -10,6 +10,7 @@
   <link rel="stylesheet" href="/css/tokens.css" />
   <link rel="stylesheet" href="/css/app.css" />
   <link rel="stylesheet" href="/css/charts-interactive.css" />
+  <link rel="stylesheet" href="/css/skeleton-u439.css" />
   <link rel="stylesheet" href="/css/toasts-u070.css" />
   <link rel="stylesheet" href="/css/copy-u008.css" />
   <link rel="stylesheet" href="/css/theme-u447.css" />
@@ -126,35 +127,55 @@
       </div>
     </div>
 
-    <div class="card">
+    <div id="standalonePairCard" class="card" aria-busy="false">
       <div class="card-header">
         <h3 id="standaloneMetricTitle"><i data-lucide="table"></i><span>1 Data + 1 Graph — Single-Scale Telemetry</span></h3>
         <div id="standaloneMetricStats" class="component-chart-stats tabular-nums"></div>
       </div>
-      <div class="api-module-pair-grid">
-        <div>
-          <div class="table-date-search">
-            <label class="table-date-label" for="standaloneDateSearch">Tìm theo ngày:</label>
-            <input type="date" id="standaloneDateSearch" class="erp-chart-date" aria-label="Tìm dữ liệu theo ngày" />
-            <button type="button" id="standaloneDateClearBtn" class="erp-chart-btn erp-chart-date-clear" aria-label="Xóa lọc ngày" title="Xóa lọc ngày" hidden>&times;</button>
-            <span id="standaloneDateHint" class="table-date-hint"></span>
+      <div class="u439-stage">
+        <div class="api-module-pair-grid u439-real">
+          <div>
+            <div class="table-date-search">
+              <label class="table-date-label" for="standaloneDateSearch">Tìm theo ngày:</label>
+              <input type="date" id="standaloneDateSearch" class="erp-chart-date" aria-label="Tìm dữ liệu theo ngày" />
+              <button type="button" id="standaloneDateClearBtn" class="erp-chart-btn erp-chart-date-clear" aria-label="Xóa lọc ngày" title="Xóa lọc ngày" hidden>&times;</button>
+              <span id="standaloneDateHint" class="table-date-hint"></span>
+            </div>
+            <div class="table-wrap">
+              <table class="data-table compact tabular-nums mobile-cards">
+                <thead id="standaloneTableHead"></thead>
+                <tbody id="standaloneTableBody"></tbody>
+              </table>
+            </div>
+            <div id="standalonePagination" class="table-pagination"></div>
           </div>
-          <div class="table-wrap">
-            <table class="data-table compact tabular-nums mobile-cards">
-              <thead id="standaloneTableHead"></thead>
-              <tbody id="standaloneTableBody"></tbody>
-            </table>
+          <div class="component-chart-card">
+            <div class="component-chart-head">
+              <strong id="standaloneChartHeader" style="font-size:0.88rem;">Real-Time Single-Metric Graph</strong>
+              <span id="standaloneChartBadge" class="badge badge-info tabular-nums">-</span>
+            </div>
+            <div class="chart-wrap">
+              <canvas id="standaloneChartCanvas" class="erp-canvas standalone-chart"></canvas>
+              <div id="standaloneChartTooltip" class="chart-tooltip"></div>
+            </div>
           </div>
-          <div id="standalonePagination" class="table-pagination"></div>
         </div>
-        <div class="component-chart-card">
-          <div class="component-chart-head">
-            <strong id="standaloneChartHeader" style="font-size:0.88rem;">Real-Time Single-Metric Graph</strong>
-            <span id="standaloneChartBadge" class="badge badge-info tabular-nums">-</span>
+        <div id="standalonePairSkeleton" class="u439-sk api-module-pair-grid" aria-hidden="true">
+          <div class="u439-sk-panel">
+            <i style="height:28px;width:54%;"></i>
+            <div class="u439-sk-row"><i style="height:16px;"></i><i style="height:16px;"></i><i style="height:16px;"></i><i style="height:16px;"></i><i style="height:16px;"></i></div>
+            <div class="u439-sk-row"><i style="height:18px;"></i><i style="height:18px;"></i><i style="height:18px;"></i><i style="height:18px;"></i><i style="height:18px;"></i></div>
+            <div class="u439-sk-row"><i style="height:18px;"></i><i style="height:18px;"></i><i style="height:18px;"></i><i style="height:18px;"></i><i style="height:18px;"></i></div>
+            <div class="u439-sk-row"><i style="height:18px;"></i><i style="height:18px;"></i><i style="height:18px;"></i><i style="height:18px;"></i><i style="height:18px;"></i></div>
+            <div class="u439-sk-row"><i style="height:18px;"></i><i style="height:18px;"></i><i style="height:18px;"></i><i style="height:18px;"></i><i style="height:18px;"></i></div>
+            <i style="height:24px;width:68%;margin-top:4px;"></i>
           </div>
-          <div class="chart-wrap">
-            <canvas id="standaloneChartCanvas" class="erp-canvas standalone-chart"></canvas>
-            <div id="standaloneChartTooltip" class="chart-tooltip"></div>
+          <div class="component-chart-card u439-sk-panel">
+            <div style="display:flex;justify-content:space-between;gap:10px;align-items:center;">
+              <i style="height:18px;width:48%;"></i>
+              <i style="height:22px;width:78px;border-radius:999px;"></i>
+            </div>
+            <i class="u439-sk-chart"></i>
           </div>
         </div>
       </div>
@@ -163,7 +184,13 @@
     <div id="compositeCompareCard" class="card" hidden>
       <div class="card-header">
         <h3><i data-lucide="git-compare-arrows"></i><span>So sánh Chênh lệch Dữ liệu (Thiết bị &harr; Dự báo)</span></h3>
-        <span id="compositeCompareCount" class="badge badge-info tabular-nums">0 cặp</span>
+        <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+          <button type="button" id="compareMetricScopeBtn" class="btn btn-primary btn-sm" title="Lọc theo thông số đang theo dõi hoặc xem toàn bộ cặp">Theo thông số đang xem</button>
+          <span id="compositeCompareCount" class="badge badge-info tabular-nums">0 dòng</span>
+          <button type="button" id="exportCompareExcelBtn" class="btn btn-ghost btn-sm" title="Xuất file Excel CSV UTF-8 BOM">
+            <i data-lucide="download"></i><span>Xuất Excel</span>
+          </button>
+        </div>
       </div>
       <div class="compare-builder-bar">
         <div class="compare-pick-group">
@@ -188,13 +215,14 @@
         <table class="data-table compact tabular-nums mobile-cards">
           <thead>
             <tr>
+              <th>Thời gian (UTC+7)</th>
               <th>Nguồn A &amp; Thông số</th>
               <th>Giá trị A</th>
-              <th>Nguồn B &amp; Thông số</th>
+              <th>Nguồn B &amp; Giờ dự báo</th>
               <th>Giá trị B</th>
               <th>Chênh lệch</th>
               <th>Sai lệch (%)</th>
-              <th id="compareDeleteColHead">Xóa</th>
+              <th id="compareDeleteColHead" hidden>Xóa</th>
             </tr>
           </thead>
           <tbody id="compositeCompareTableBody"></tbody>

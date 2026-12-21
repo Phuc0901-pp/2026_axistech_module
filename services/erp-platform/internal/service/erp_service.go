@@ -6,6 +6,7 @@ import (
 	"encoding/csv"
 	"fmt"
 	"log/slog"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -280,12 +281,71 @@ func (s *ERPService) GetTelemetryHistory(ctx context.Context, projectID, deviceI
 	if hours <= 0 {
 		hours = 24
 	}
+	local := s.store.GetReadings(projectID, deviceID)
+	var bridgeHist []domain.TelemetryReading
 	if s.bridge != nil {
-		if hist, err := s.bridge.FetchTelemetryHistory(ctx, projectID, deviceID, hours, cid); err == nil && len(hist) > 0 {
-			return hist
+		if hist, err := s.bridge.FetchTelemetryHistory(ctx, projectID, deviceID, hours, cid); err == nil {
+			bridgeHist = hist
 		}
 	}
-	return s.store.GetReadings(projectID, deviceID)
+	if len(bridgeHist) == 0 && len(local) == 0 {
+		return []domain.TelemetryReading{}
+	}
+	seen := make(map[string]domain.TelemetryReading, len(bridgeHist)+len(local))
+	for _, r := range bridgeHist {
+		depth := 0
+		if r.DepthLevel != nil {
+			depth = *r.DepthLevel
+		}
+		k := fmt.Sprintf("%s|%s|%d|%d", r.DeviceID, r.Metric, depth, r.TimestampUTC.UTC().Unix())
+		seen[k] = r
+	}
+	for _, r := range local {
+		depth := 0
+		if r.DepthLevel != nil {
+			depth = *r.DepthLevel
+		}
+		k := fmt.Sprintf("%s|%s|%d|%d", r.DeviceID, r.Metric, depth, r.TimestampUTC.UTC().Unix())
+		seen[k] = r
+	}
+	all := make([]domain.TelemetryReading, 0, len(seen))
+	cutoff := time.Now().UTC().Add(-time.Duration(hours) * time.Hour)
+	inWindow := make([]domain.TelemetryReading, 0, len(seen))
+	for _, r := range seen {
+		all = append(all, r)
+		if !r.TimestampUTC.Before(cutoff) {
+			inWindow = append(inWindow, r)
+		}
+	}
+	chosen := inWindow
+	if len(chosen) == 0 {
+		chosen = all
+	}
+	sort.Slice(chosen, func(i, j int) bool {
+		return chosen[i].TimestampUTC.Before(chosen[j].TimestampUTC)
+	})
+	// Cap each (device_id, metric, depth) series to newest 400 points to keep API responses fast & bounded.
+	const maxPointsPerSeries = 400
+	buckets := make(map[string][]domain.TelemetryReading)
+	for _, r := range chosen {
+		depth := 0
+		if r.DepthLevel != nil {
+			depth = *r.DepthLevel
+		}
+		bk := fmt.Sprintf("%s|%s|%d", r.DeviceID, r.Metric, depth)
+		buckets[bk] = append(buckets[bk], r)
+	}
+	capped := make([]domain.TelemetryReading, 0, len(chosen))
+	for _, list := range buckets {
+		if len(list) > maxPointsPerSeries {
+			list = list[len(list)-maxPointsPerSeries:]
+		}
+		capped = append(capped, list...)
+	}
+	sort.Slice(capped, func(i, j int) bool {
+		return capped[i].TimestampUTC.Before(capped[j].TimestampUTC)
+	})
+	return capped
 }
 
 func (s *ERPService) AcknowledgeIncident(id, actor, notes, cid string) (domain.Incident, error) {

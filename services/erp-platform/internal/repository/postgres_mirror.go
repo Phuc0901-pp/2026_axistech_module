@@ -120,6 +120,29 @@ CREATE INDEX IF NOT EXISTS idx_module_users_status_created
 CREATE INDEX IF NOT EXISTS idx_module_users_activation_hash
     ON ops.module_users (activation_token_hash)
     WHERE activation_token_hash <> '';
+
+CREATE TABLE IF NOT EXISTS ops.composite_compare_history (
+    id                 TEXT PRIMARY KEY,
+    module_token       TEXT NOT NULL,
+    source_a           TEXT NOT NULL DEFAULT '',
+    source_a_name      TEXT NOT NULL DEFAULT '',
+    metric_a           TEXT NOT NULL,
+    source_b           TEXT NOT NULL DEFAULT '',
+    source_b_name      TEXT NOT NULL DEFAULT '',
+    metric_b           TEXT NOT NULL,
+    device_time_utc    TIMESTAMPTZ NOT NULL,
+    forecast_time_utc  TIMESTAMPTZ NOT NULL,
+    value_a            DOUBLE PRECISION,
+    unit_a             TEXT NOT NULL DEFAULT '',
+    value_b            DOUBLE PRECISION,
+    unit_b             TEXT NOT NULL DEFAULT '',
+    abs_diff           DOUBLE PRECISION NOT NULL DEFAULT 0,
+    pct_diff           DOUBLE PRECISION NOT NULL DEFAULT 0,
+    missing            BOOLEAN NOT NULL DEFAULT FALSE,
+    recorded_at_utc    TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS idx_composite_compare_history_token_time
+    ON ops.composite_compare_history (module_token, forecast_time_utc DESC);
 `
 	_, err := m.pool.Exec(ctx, ddl)
 	return err
@@ -357,6 +380,27 @@ func (m *PostgresMirror) LoadSnapshot(ctx context.Context) (persistedSnapshot, e
 				&u.PasswordHash, &u.MustChangePassword, &u.Status, &u.ActivationTokenHash, &u.ActivationExpiresAtUTC,
 				&u.ActivatedAtUTC, &u.LastLoginAtUTC, &u.LastActivityAtUTC, &u.CreatedAtUTC); scanErr == nil {
 				snap.ModuleUsers = append(snap.ModuleUsers, u)
+			}
+		}
+	}
+
+	cmpHistRows, err := m.pool.Query(ctx, `
+		SELECT id, module_token, source_a, source_a_name, metric_a, source_b, source_b_name, metric_b,
+		       device_time_utc, forecast_time_utc, value_a, unit_a, value_b, unit_b, abs_diff, pct_diff, missing, recorded_at_utc
+		FROM ops.composite_compare_history
+		ORDER BY forecast_time_utc DESC
+		LIMIT 20000
+	`)
+	if err == nil {
+		defer cmpHistRows.Close()
+		for cmpHistRows.Next() {
+			var r domain.CompositeCompareRecord
+			var devTS, fcTS time.Time
+			if scanErr := cmpHistRows.Scan(&r.ID, &r.ModuleToken, &r.SourceA, &r.SourceAName, &r.MetricA, &r.SourceB, &r.SourceBName, &r.MetricB,
+				&devTS, &fcTS, &r.ValueA, &r.UnitA, &r.ValueB, &r.UnitB, &r.AbsDiff, &r.PctDiff, &r.Missing, &r.RecordedAtUTC); scanErr == nil {
+				r.DeviceTimeUTC = devTS.UTC().Format(time.RFC3339)
+				r.ForecastTimeUTC = fcTS.UTC().Format(time.RFC3339)
+				snap.CompositeCompareHistory = append(snap.CompositeCompareHistory, r)
 			}
 		}
 	}
@@ -642,6 +686,40 @@ func (m *PostgresMirror) SyncSnapshot(ctx context.Context, snap persistedSnapsho
 		}
 	} else {
 		if _, err := tx.Exec(ctx, `DELETE FROM ops.module_users WHERE NOT (id = ANY($1))`, usrIDs); err != nil {
+			return err
+		}
+	}
+
+	for _, rec := range snap.CompositeCompareHistory {
+		devTS, errDev := time.Parse(time.RFC3339, rec.DeviceTimeUTC)
+		fcTS, errFc := time.Parse(time.RFC3339, rec.ForecastTimeUTC)
+		if errDev != nil || errFc != nil {
+			continue
+		}
+		recorded := rec.RecordedAtUTC.UTC()
+		if recorded.IsZero() {
+			recorded = time.Now().UTC()
+		}
+		if _, err := tx.Exec(ctx, `
+			INSERT INTO ops.composite_compare_history (
+				id, module_token, source_a, source_a_name, metric_a, source_b, source_b_name, metric_b,
+				device_time_utc, forecast_time_utc, value_a, unit_a, value_b, unit_b, abs_diff, pct_diff, missing, recorded_at_utc
+			)
+			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18)
+			ON CONFLICT (id) DO UPDATE SET
+				source_a_name = EXCLUDED.source_a_name,
+				source_b_name = EXCLUDED.source_b_name,
+				device_time_utc = EXCLUDED.device_time_utc,
+				value_a = EXCLUDED.value_a,
+				unit_a = EXCLUDED.unit_a,
+				value_b = EXCLUDED.value_b,
+				unit_b = EXCLUDED.unit_b,
+				abs_diff = EXCLUDED.abs_diff,
+				pct_diff = EXCLUDED.pct_diff,
+				missing = EXCLUDED.missing,
+				recorded_at_utc = EXCLUDED.recorded_at_utc
+		`, rec.ID, rec.ModuleToken, rec.SourceA, rec.SourceAName, rec.MetricA, rec.SourceB, rec.SourceBName, rec.MetricB,
+			devTS.UTC(), fcTS.UTC(), rec.ValueA, rec.UnitA, rec.ValueB, rec.UnitB, rec.AbsDiff, rec.PctDiff, rec.Missing, recorded); err != nil {
 			return err
 		}
 	}

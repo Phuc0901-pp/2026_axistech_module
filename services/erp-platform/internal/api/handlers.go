@@ -590,7 +590,27 @@ func (h *Handler) GetDeviceModule(w http.ResponseWriter, r *http.Request) {
 	}
 
 	page, pageSize := parsePageParams(r, 10)
-	total := len(filtered)
+	// Deduplicate table rows per minute bucket (newest-first) before pagination so laptop always shows full 5 rows/page.
+	sortedTable := make([]domain.TelemetryReading, len(filtered))
+	copy(sortedTable, filtered)
+	sort.Slice(sortedTable, func(i, j int) bool {
+		return sortedTable[i].TimestampUTC.After(sortedTable[j].TimestampUTC)
+	})
+	tableRows := make([]domain.TelemetryReading, 0, len(sortedTable))
+	seenMinute := make(map[string]struct{}, len(sortedTable))
+	for _, rd := range sortedTable {
+		depthVal := 0
+		if rd.DepthLevel != nil {
+			depthVal = *rd.DepthLevel
+		}
+		key := fmt.Sprintf("%s|%d|%s", rd.Metric, depthVal, rd.TimestampUTC.UTC().Truncate(time.Minute).Format(time.RFC3339))
+		if _, dup := seenMinute[key]; dup {
+			continue
+		}
+		seenMinute[key] = struct{}{}
+		tableRows = append(tableRows, rd)
+	}
+	total := len(tableRows)
 	start := (page - 1) * pageSize
 	if start > total {
 		start = total
@@ -642,7 +662,7 @@ func (h *Handler) GetDeviceModule(w http.ResponseWriter, r *http.Request) {
 		"power_state":       map[string]string{"status": powerLabel, "reason": powerReason},
 		"available_metrics": availableMetrics,
 		"geolocation":       map[string]any{"coordinates": dev.Coordinates, "fields": h.store.GetFields(projectID)},
-		"table":             map[string]any{"page": page, "page_size": pageSize, "total": total, "rows": filtered[start:end]},
+		"table":             map[string]any{"page": page, "page_size": pageSize, "total": total, "rows": tableRows[start:end]},
 		"chart":             chartPayload,
 	})
 }

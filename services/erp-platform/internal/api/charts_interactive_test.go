@@ -190,4 +190,12 @@ func TestGUT075_InteractiveChartZoomRangeMinMaxAvg(t *testing.T) {
 	if !strings.Contains(chartsJS, "externalDateFilter") {
 		t.Fatal("charts.js missing externalDateFilter sync")
 	}
+
+	// 6. Time-series buffer & timestamp fidelity guards (never truncate at 48 or stamp wall-clock nowTag)
+	if strings.Contains(appJS, "MAX_SERIES_POINTS = 48") {
+		t.Fatal("app.js must not cap MAX_SERIES_POINTS at 48")
+	}
+	if strings.Contains(appJS, "state.seriesHistory[snap.device_id] ? nowTag : baseTime") {
+		t.Fatal("app.js must not stamp live snapshot readings with browser wall-clock nowTag")
+	}
 }

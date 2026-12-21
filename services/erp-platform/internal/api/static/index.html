@@ -296,6 +296,12 @@
         <div class="card">
           <div class="card-header">
             <h3><i data-lucide="cpu"></i><span>Real-Time Sensor Cards (Click to Inspect or Graph)</span></h3>
+            <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+              <input type="file" id="importTelemetryCsvInput" accept=".csv,text/csv" hidden />
+              <button type="button" id="importTelemetryCsvBtn" class="btn btn-ghost btn-sm" title="Nhập lịch sử dữ liệu CSV từ thiết bị">
+                <i data-lucide="upload"></i><span>Nhập CSV thiết bị</span>
+              </button>
+            </div>
           </div>
           <div id="telemetryCards" class="telemetry-cards"></div>
         </div>
@@ -550,7 +556,12 @@
           <div id="erpCompositeCompareCard" class="card">
             <div class="card-header">
               <h3><i data-lucide="git-compare-arrows"></i><span>So sánh Chênh lệch Dữ liệu (Thiết bị &harr; Dự báo)</span></h3>
-              <span id="erpCompareCount" class="badge badge-info tabular-nums">0 cặp</span>
+              <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+                <span id="erpCompareCount" class="badge badge-info tabular-nums">0 cặp</span>
+                <button type="button" id="erpExportCompareExcelBtn" class="btn btn-ghost btn-sm" title="Xuất file Excel CSV UTF-8 BOM">
+                  <i data-lucide="download"></i><span>Xuất Excel</span>
+                </button>
+              </div>
             </div>
             <div class="compare-builder-bar">
               <div class="compare-pick-group">

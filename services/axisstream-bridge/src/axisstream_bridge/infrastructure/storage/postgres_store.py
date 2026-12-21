@@ -265,10 +265,14 @@ class PostgresStateStore:
                     cur.execute(
                         """
                         SELECT device_id, external_id, source_code, metric_key, depth_level, value, iso_unit, timestamp_utc
-                        FROM telemetry.readings
-                        WHERE project_id = %s AND device_id = %s AND timestamp_utc >= %s
+                        FROM (
+                            SELECT device_id, external_id, source_code, metric_key, depth_level, value, iso_unit, timestamp_utc
+                            FROM telemetry.readings
+                            WHERE project_id = %s AND device_id = %s AND timestamp_utc >= %s
+                            ORDER BY timestamp_utc DESC
+                            LIMIT %s
+                        ) sub
                         ORDER BY timestamp_utc ASC
-                        LIMIT %s
                         """,
                         (project_id, device_id, cutoff, limit),
                     )
@@ -293,10 +297,14 @@ class PostgresStateStore:
                     cur.execute(
                         """
                         SELECT device_id, external_id, source_code, metric_key, depth_level, value, iso_unit, timestamp_utc
-                        FROM telemetry.readings
-                        WHERE project_id = %s AND timestamp_utc >= %s
+                        FROM (
+                            SELECT device_id, external_id, source_code, metric_key, depth_level, value, iso_unit, timestamp_utc
+                            FROM telemetry.readings
+                            WHERE project_id = %s AND timestamp_utc >= %s
+                            ORDER BY timestamp_utc DESC
+                            LIMIT %s
+                        ) sub
                         ORDER BY timestamp_utc ASC
-                        LIMIT %s
                         """,
                         (project_id, cutoff, limit),
                     )
