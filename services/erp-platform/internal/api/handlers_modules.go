@@ -311,6 +311,55 @@ func (h *Handler) GetDeviceModule(w http.ResponseWriter, r *http.Request) {
 		seenMinute[key] = struct{}{}
 		tableRows = append(tableRows, rd)
 	}
+	sortBy := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("sort_by")))
+	sortDir := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("sort_dir")))
+	asc := sortDir == "asc"
+	if sortBy != "" || sortDir != "" {
+		sort.Slice(tableRows, func(i, j int) bool {
+			a, b := tableRows[i], tableRows[j]
+			switch sortBy {
+			case "value":
+				va, vb := 0.0, 0.0
+				if a.Value != nil {
+					va = *a.Value
+				}
+				if b.Value != nil {
+					vb = *b.Value
+				}
+				if va != vb {
+					if asc {
+						return va < vb
+					}
+					return va > vb
+				}
+			case "depth":
+				da, db := 0, 0
+				if a.DepthLevel != nil {
+					da = *a.DepthLevel
+				}
+				if b.DepthLevel != nil {
+					db = *b.DepthLevel
+				}
+				if da != db {
+					if asc {
+						return da < db
+					}
+					return da > db
+				}
+			case "metric":
+				if a.Metric != b.Metric {
+					if asc {
+						return a.Metric < b.Metric
+					}
+					return a.Metric > b.Metric
+				}
+			}
+			if asc {
+				return a.TimestampUTC.Before(b.TimestampUTC)
+			}
+			return a.TimestampUTC.After(b.TimestampUTC)
+		})
+	}
 	total := len(tableRows)
 	start := (page - 1) * pageSize
 	if start > total {
@@ -472,6 +521,72 @@ func (h *Handler) GetForecastModule(w http.ResponseWriter, r *http.Request) {
 		if v != nil {
 			pts = append(pts, seriesPoint{TimeUTC: st.TimeUTC.UTC().Format(time.RFC3339), Value: *v})
 		}
+	}
+
+	fcSortBy := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("sort_by")))
+	fcSortDir := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("sort_dir")))
+	if fcSortBy != "" || fcSortDir != "" {
+		fcAsc := fcSortDir == "asc"
+		fPtr := func(p *float64) (float64, bool) {
+			if p == nil {
+				return 0, false
+			}
+			return *p, true
+		}
+		cmpOptFloat := func(pa, pb *float64) (int, bool) {
+			va, oka := fPtr(pa)
+			vb, okb := fPtr(pb)
+			if !oka && !okb {
+				return 0, false
+			}
+			if !oka {
+				return 1, true
+			}
+			if !okb {
+				return -1, true
+			}
+			if va == vb {
+				return 0, false
+			}
+			if fcAsc {
+				if va < vb {
+					return -1, true
+				}
+				return 1, true
+			}
+			if va > vb {
+				return -1, true
+			}
+			return 1, true
+		}
+		sort.Slice(allRows, func(i, j int) bool {
+			a, b := allRows[i], allRows[j]
+			switch fcSortBy {
+			case "value":
+				if c, ok := cmpOptFloat(a.Value, b.Value); ok {
+					return c < 0
+				}
+			case "rain":
+				if c, ok := cmpOptFloat(a.Rain1h, b.Rain1h); ok {
+					return c < 0
+				}
+			case "wind":
+				if c, ok := cmpOptFloat(a.WindKmh, b.WindKmh); ok {
+					return c < 0
+				}
+			case "weather":
+				if a.Symbol != b.Symbol {
+					if fcAsc {
+						return a.Symbol < b.Symbol
+					}
+					return a.Symbol > b.Symbol
+				}
+			}
+			if fcAsc {
+				return a.TimeUTC < b.TimeUTC
+			}
+			return a.TimeUTC > b.TimeUTC
+		})
 	}
 
 	page, pageSize := parsePageParams(r, 10)

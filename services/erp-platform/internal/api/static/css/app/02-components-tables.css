@@ -637,3 +637,70 @@ body.embed-mode .main-area { padding: 12px; }
   min-width: 0;
 }
 
+.data-table thead th.sortable-th,
+.data-table thead th:not([data-no-sort]) {
+  cursor: pointer;
+  user-select: none;
+  transition: color 0.14s ease, background-color 0.14s ease;
+}
+
+.data-table thead th.sortable-th:hover,
+.data-table thead th:not([data-no-sort]):hover {
+  color: var(--text);
+  background: var(--surface-2);
+}
+
+.sort-th-inner {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.sort-ind {
+  font-size: 0.72em;
+  opacity: 0.5;
+  line-height: 1;
+}
+
+.data-table thead th.is-sorted .sort-ind {
+  opacity: 1;
+  color: var(--accent);
+}
+
+@keyframes cell-flash-up {
+  0% { background-color: rgba(34, 197, 94, 0.28); color: var(--ok); }
+  100% { background-color: transparent; }
+}
+@keyframes cell-flash-down {
+  0% { background-color: rgba(248, 113, 113, 0.28); color: var(--danger); }
+  100% { background-color: transparent; }
+}
+@keyframes cell-flash-neutral {
+  0% { background-color: rgba(234, 179, 8, 0.22); }
+  100% { background-color: transparent; }
+}
+@keyframes pill-pop {
+  0% { transform: scale(0.95); }
+  65% { transform: scale(1.03); }
+  100% { transform: scale(1); }
+}
+
+.cell-flash-up { animation: cell-flash-up 1.2s ease-out; }
+.cell-flash-down { animation: cell-flash-down 1.2s ease-out; }
+.cell-flash-neutral { animation: cell-flash-neutral 1.0s ease-out; }
+.data-table .weather-sym-badge,
+.data-table .power-pill,
+.data-table .badge {
+  transition: background-color 0.25s ease, color 0.25s ease, border-color 0.25s ease;
+}
+.pill-pop { animation: pill-pop 0.32s cubic-bezier(0.2, 0.8, 0.2, 1); }
+
+@media (prefers-reduced-motion: reduce) {
+  .cell-flash-up, .cell-flash-down, .cell-flash-neutral, .pill-pop {
+    animation: none;
+  }
+  .cell-flash-up { background-color: rgba(34, 197, 94, 0.14); }
+  .cell-flash-down { background-color: rgba(248, 113, 113, 0.14); }
+  .cell-flash-neutral { background-color: rgba(234, 179, 8, 0.12); }
+}
+

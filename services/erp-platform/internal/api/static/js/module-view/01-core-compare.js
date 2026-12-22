@@ -46,6 +46,10 @@
     metric: "",
     page: 1,
     filterDate: "",
+    sortKey: "time",
+    sortDir: "desc",
+    compareSortKey: "time",
+    compareSortDir: "desc",
     theme: localStorage.getItem("axs_theme") || "dark",
     mapInitializedFor: "",
     data: null,
@@ -583,10 +587,37 @@
       scopeBtn.className = state.compareMetricOnly ? "btn btn-primary btn-sm" : "btn btn-ghost btn-sm";
     }
 
+    const cmpHead = $("compositeCompareHead");
+    if (cmpHead && !cmpHead.dataset.sortBound) {
+      cmpHead.dataset.sortBound = "1";
+      cmpHead.addEventListener("click", (ev) => {
+        const th = ev.target.closest("th[data-sort-key]");
+        if (!th) return;
+        const k = th.dataset.sortKey;
+        if (state.compareSortKey === k) {
+          state.compareSortDir = state.compareSortDir === "asc" ? "desc" : "asc";
+        } else {
+          state.compareSortKey = k;
+          state.compareSortDir = k === "time" ? "desc" : "asc";
+        }
+        state.comparePage = 1;
+        renderCompositeComparison(state.compositeBundle);
+      });
+    }
+    if (cmpHead) {
+      cmpHead.querySelectorAll("th[data-sort-key]").forEach((th) => {
+        const isAct = th.dataset.sortKey === state.compareSortKey;
+        th.classList.toggle("is-sorted", isAct);
+        th.setAttribute("aria-sort", isAct ? (state.compareSortDir === "asc" ? "ascending" : "descending") : "none");
+        const ind = th.querySelector(".sort-ind");
+        if (ind) ind.textContent = isAct ? (state.compareSortDir === "asc" ? "↑" : "↓") : "⇅";
+      });
+    }
+
     const cmpPageSize = getTablePageSize();
     const metricParam = state.compareMetricOnly && state.metric ? state.metric : "all";
     const reqSeq = ++state.compareAlignedSeq;
-    const url = `/api/tbsgagtech/v1/modules/composite/compare?token=${encodeURIComponent(state.token)}&metric=${encodeURIComponent(metricParam)}&hours=720&page=${state.comparePage}&page_size=${cmpPageSize}`;
+    const url = `/api/tbsgagtech/v1/modules/composite/compare?token=${encodeURIComponent(state.token)}&metric=${encodeURIComponent(metricParam)}&hours=720&page=${state.comparePage}&page_size=${cmpPageSize}&sort_by=${encodeURIComponent(state.compareSortKey)}&sort_dir=${encodeURIComponent(state.compareSortDir)}`;
     let payload = null;
     try {
       const resp = await fetch(url);
@@ -617,7 +648,7 @@
         const pctStr = row.missing ? "0.00% (chưa khớp giờ)" : `${Number(row.pct_diff).toFixed(2)}%`;
         const fcTimeLabel = row.forecast_time_utc ? `Khớp dự báo: ${formatTableDateTime(row.forecast_time_utc, "-")}` : "Chưa có bước dự báo ±30 phút";
         return `
-        <tr>
+        <tr data-row-key="${escapeHtml(`${row.source_a_name}|${row.metric_a}|${row.forecast_time_utc || row.device_time_utc}`)}">
           <td data-label="Thời gian (UTC+7)" class="tabular-nums">${escapeHtml(formatTableDateTime(row.device_time_utc, "-"))}</td>
           <td data-label="Nguồn A"><strong>${escapeHtml(row.source_a_name || "-")}</strong><div class="kpi-sub">${escapeHtml(formatCompareMetricLabel(row.metric_a))}</div></td>
           <td data-label="Giá trị A" class="tabular-nums">${escapeHtml(valAStr)}</td>
@@ -627,6 +658,7 @@
           <td data-label="Sai lệch (%)"><span class="badge ${badgeCls} tabular-nums">${escapeHtml(pctStr)}</span></td>
         </tr>`;
       }).join("") || `<tr><td colspan="7">Chưa có dữ liệu đối chiếu đúng khung giờ cho thông số này.</td></tr>`;
+      window.ERPCellMotion?.apply(tbody, `standalone:compare:${state.token}`);
     }
 
     const pagerEl = $("compositeComparePagination");

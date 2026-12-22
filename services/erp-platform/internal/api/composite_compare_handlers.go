@@ -616,6 +616,80 @@ func (h *Handler) GetCompositeCompare(w http.ResponseWriter, r *http.Request) {
 		WriteProblemJSON(w, http.StatusBadRequest, "INVALID_COMPOSITE_TOKEN", err.Error(), cid)
 		return
 	}
+	sortBy := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("sort_by")))
+	sortDir := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("sort_dir")))
+	if sortBy != "" || sortDir != "" {
+		asc := sortDir == "asc"
+		cmpFloatPtr := func(pa, pb *float64) (int, bool) {
+			if pa == nil && pb == nil {
+				return 0, false
+			}
+			if pa == nil {
+				return 1, true
+			}
+			if pb == nil {
+				return -1, true
+			}
+			if *pa == *pb {
+				return 0, false
+			}
+			if asc {
+				if *pa < *pb {
+					return -1, true
+				}
+				return 1, true
+			}
+			if *pa > *pb {
+				return -1, true
+			}
+			return 1, true
+		}
+		sort.Slice(rows, func(i, j int) bool {
+			a, b := rows[i], rows[j]
+			switch sortBy {
+			case "source_a":
+				if a.SourceAName != b.SourceAName {
+					if asc {
+						return a.SourceAName < b.SourceAName
+					}
+					return a.SourceAName > b.SourceAName
+				}
+			case "source_b":
+				if a.SourceBName != b.SourceBName {
+					if asc {
+						return a.SourceBName < b.SourceBName
+					}
+					return a.SourceBName > b.SourceBName
+				}
+			case "value_a":
+				if c, ok := cmpFloatPtr(a.ValueA, b.ValueA); ok {
+					return c < 0
+				}
+			case "value_b":
+				if c, ok := cmpFloatPtr(a.ValueB, b.ValueB); ok {
+					return c < 0
+				}
+			case "diff":
+				if a.AbsDiff != b.AbsDiff {
+					if asc {
+						return a.AbsDiff < b.AbsDiff
+					}
+					return a.AbsDiff > b.AbsDiff
+				}
+			case "pct":
+				if a.PctDiff != b.PctDiff {
+					if asc {
+						return a.PctDiff < b.PctDiff
+					}
+					return a.PctDiff > b.PctDiff
+				}
+			}
+			if asc {
+				return a.DeviceTimeUTC < b.DeviceTimeUTC
+			}
+			return a.DeviceTimeUTC > b.DeviceTimeUTC
+		})
+	}
 	total := len(rows)
 	totalPages := (total + pageSize - 1) / pageSize
 	if totalPages < 1 {

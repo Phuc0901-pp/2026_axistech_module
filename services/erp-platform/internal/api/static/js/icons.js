@@ -465,3 +465,165 @@ window.ERPTime = (() => {
 
   return { VN_OFFSET_MS, parseToDate, formatDateTime, formatShortDateTime, formatTime, formatHHMM, nowTime };
 })();
+
+window.ERPTableSort = (() => {
+  const esc = (v) => String(v ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+
+  function parseComparable(raw) {
+    if (raw == null) return { kind: "empty", val: 0 };
+    if (typeof raw === "number" && isFinite(raw)) return { kind: "num", val: raw };
+    const s = String(raw).trim();
+    if (!s || s === "-" || s === "—" || s === "N/A") return { kind: "empty", val: 0 };
+    const dmy = s.match(/^(\d{2})\/(\d{2})\/(\d{4})(?:[ T](\d{2}):(\d{2})(?::(\d{2}))?)?/);
+    if (dmy) {
+      const iso = `${dmy[3]}-${dmy[2]}-${dmy[1]}T${dmy[4] || "00"}:${dmy[5] || "00"}:${dmy[6] || "00"}+07:00`;
+      const ms = Date.parse(iso);
+      if (isFinite(ms)) return { kind: "num", val: ms };
+    }
+    if (/^\d{4}-\d{2}-\d{2}[T ]/.test(s)) {
+      const ms = Date.parse(s);
+      if (isFinite(ms)) return { kind: "num", val: ms };
+    }
+    const numMatch = s.match(/^([+-]?\d+(?:[.,]\d+)?)\s*(?:°|%|mm|km\/h|hpa|uv|w\/m²|dbm|cm|deg|m)?/i);
+    if (numMatch && !/[a-z]{3,}/i.test(s.slice(0, numMatch.index || 0))) {
+      const n = Number(numMatch[1].replace(",", "."));
+      if (isFinite(n)) return { kind: "num", val: n };
+    }
+    return { kind: "str", val: s.toLowerCase() };
+  }
+
+  function compareValues(aRaw, bRaw, dir = "desc") {
+    const a = parseComparable(aRaw);
+    const b = parseComparable(bRaw);
+    if (a.kind === "empty" && b.kind === "empty") return 0;
+    if (a.kind === "empty") return 1;
+    if (b.kind === "empty") return -1;
+    const mult = dir === "asc" ? 1 : -1;
+    if (a.kind === "num" && b.kind === "num") return (a.val - b.val) * mult;
+    return String(a.val).localeCompare(String(b.val), "vi") * mult;
+  }
+
+  function sortList(list, getter, dir = "desc") {
+    return [...(list || [])].sort((a, b) => compareValues(getter(a), getter(b), dir));
+  }
+
+  function headerHtml(label, key, activeKey, activeDir, title = "") {
+    const isAct = activeKey === key;
+    const dir = isAct ? (activeDir === "asc" ? "asc" : "desc") : "";
+    const aria = isAct ? (dir === "asc" ? "ascending" : "descending") : "none";
+    const ind = isAct ? (dir === "asc" ? "↑" : "↓") : "⇅";
+    const titleAttr = title ? ` title="${esc(title)}"` : "";
+    return `<th class="sortable-th${isAct ? " is-sorted" : ""}" data-sort-key="${esc(key)}" aria-sort="${aria}"${titleAttr}><span class="sort-th-inner"><span>${esc(label)}</span><span class="sort-ind" aria-hidden="true">${ind}</span></span></th>`;
+  }
+
+  if (typeof document !== "undefined") {
+    document.addEventListener("click", (ev) => {
+      const th = ev.target.closest("table.data-table thead th");
+      if (!th || th.hasAttribute("data-sort-key") || th.hasAttribute("data-no-sort")) return;
+      const txt = (th.textContent || "").replace(/[↑↓⇅]/g, "").trim();
+      if (!txt || /^(xóa|xoá|thao tác|action|delete)$/i.test(txt)) return;
+      const table = th.closest("table");
+      const tbody = table?.querySelector("tbody");
+      if (!tbody) return;
+      const rows = Array.from(tbody.querySelectorAll("tr")).filter((r) => r.children.length > 1);
+      if (rows.length < 2) return;
+      const colIdx = Array.from(th.parentElement.children).indexOf(th);
+      if (colIdx < 0) return;
+      const nextDir = th.dataset.clientSortDir === "asc" ? "desc" : "asc";
+      Array.from(th.parentElement.children).forEach((sib) => {
+        delete sib.dataset.clientSortDir;
+        sib.classList.remove("is-sorted");
+        sib.removeAttribute("aria-sort");
+        const ind = sib.querySelector(".sort-ind");
+        if (ind) ind.textContent = "⇅";
+      });
+      th.dataset.clientSortDir = nextDir;
+      th.classList.add("is-sorted");
+      th.setAttribute("aria-sort", nextDir === "asc" ? "ascending" : "descending");
+      let ind = th.querySelector(".sort-ind");
+      if (!ind) {
+        ind = document.createElement("span");
+        ind.className = "sort-ind";
+        ind.setAttribute("aria-hidden", "true");
+        th.appendChild(document.createTextNode(" "));
+        th.appendChild(ind);
+      }
+      ind.textContent = nextDir === "asc" ? "↑" : "↓";
+      rows.sort((ra, rb) => compareValues(ra.children[colIdx]?.textContent || "", rb.children[colIdx]?.textContent || "", nextDir));
+      rows.forEach((r) => tbody.appendChild(r));
+    });
+  }
+
+  return { parseComparable, compareValues, sortList, headerHtml };
+})();
+
+window.ERPCellMotion = (() => {
+  const prevByTable = new Map();
+  const reducedMotion = () => typeof window !== "undefined" && window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  const parseNumCell = (txt) => {
+    const s = String(txt || "").trim();
+    const m = s.match(/^([+-]?)(\d+(?:\.\d+)?)(\s*(?:°C|%|mm|km\/h|hPa|UV|W\/m²|dBm|cm|m)?)?$/);
+    if (!m) return null;
+    const val = Number(`${m[1]}${m[2]}`);
+    if (!isFinite(val)) return null;
+    const dec = (m[2].split(".")[1] || "").length;
+    return { val, dec, prefix: m[1] === "+" ? "+" : "", suffix: m[3] || "" };
+  };
+  const flashClass = (el, cls) => {
+    el.classList.remove("cell-flash-up", "cell-flash-down", "cell-flash-neutral", "pill-pop");
+    void el.offsetWidth;
+    el.classList.add(cls);
+  };
+  const tweenCounter = (target, fromVal, toVal, meta) => {
+    if (reducedMotion() || typeof requestAnimationFrame !== "function") return;
+    const dur = 420;
+    const start = performance.now();
+    const tick = (now) => {
+      if (!target.isConnected) return;
+      const p = Math.min(1, (now - start) / dur);
+      const ease = 1 - Math.pow(1 - p, 3);
+      const cur = fromVal + (toVal - fromVal) * ease;
+      const sign = meta.prefix && cur > 0 ? "+" : "";
+      target.textContent = `${sign}${cur.toFixed(meta.dec)}${meta.suffix}`;
+      if (p < 1) requestAnimationFrame(tick);
+      else target.textContent = `${meta.prefix}${toVal.toFixed(meta.dec)}${meta.suffix}`;
+    };
+    requestAnimationFrame(tick);
+  };
+
+  function apply(tbodyEl, tableId = "default") {
+    if (!tbodyEl) return;
+    const prevRows = prevByTable.get(tableId) || new Map();
+    const nextRows = new Map();
+    Array.from(tbodyEl.querySelectorAll("tr")).forEach((tr) => {
+      if (!tr.children || tr.children.length < 2) return;
+      const rKey = tr.dataset.rowKey || (tr.children[0].textContent || "").trim();
+      if (!rKey) return;
+      const cells = Array.from(tr.children);
+      const prevCells = prevRows.get(rKey);
+      const snap = cells.map((td, idx) => {
+        const txt = (td.textContent || "").replace(/\s+/g, " ").trim();
+        const strong = td.querySelector("strong");
+        const pill = td.querySelector(".weather-sym-badge, .power-pill, .badge");
+        if (prevCells && prevCells[idx] != null && prevCells[idx] !== txt) {
+          const oldNum = parseNumCell(prevCells[idx]);
+          const newNum = parseNumCell(txt);
+          if (oldNum && newNum && oldNum.val !== newNum.val) {
+            flashClass(td, newNum.val > oldNum.val ? "cell-flash-up" : "cell-flash-down");
+            tweenCounter(strong && !pill ? strong : td, oldNum.val, newNum.val, newNum);
+          } else if (pill) {
+            flashClass(pill, "pill-pop");
+            flashClass(td, "cell-flash-neutral");
+          } else {
+            flashClass(td, "cell-flash-neutral");
+          }
+        }
+        return txt;
+      });
+      nextRows.set(rKey, snap);
+    });
+    prevByTable.set(tableId, nextRows);
+  }
+
+  return { apply };
+})();

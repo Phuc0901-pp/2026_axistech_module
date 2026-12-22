@@ -159,12 +159,15 @@
 
       const sortedRaw = sortNewestFirst(points, (pt) => pt.ts || pt.t);
       const seenMin = new Set();
-      const sortedPts = [];
+      let sortedPts = [];
       for (const pt of sortedRaw) {
         const minLbl = formatTableDateTime(pt.ts || pt.t, "");
         if (minLbl && seenMin.has(minLbl)) continue;
         if (minLbl) seenMin.add(minLbl);
         sortedPts.push(pt);
+      }
+      if (window.ERPTableSort) {
+        sortedPts = window.ERPTableSort.sortList(sortedPts, (pt) => state.apiModuleSortKey === "value" ? pt.v : (pt.ts || pt.t), state.apiModuleSortDir);
       }
       const safePage = renderTablePagination(
         $("apiModulePagination"),
@@ -182,14 +185,25 @@
         ? `Không có dữ liệu ngày ${escapeHtml(formatVnDateDisplay(state.apiModuleDate))}`
         : "Chưa có bản ghi cho thông số thiết bị đã chọn";
 
-      const devCtxKey = `dev:${dev?.id || ""}:${state.apiModuleMetric}:${state.apiModulePage}:${state.apiModuleDate}`;
+      const devCtxKey = `dev:${dev?.id || ""}:${state.apiModuleMetric}:${state.apiModulePage}:${state.apiModuleDate}:${state.apiModuleSortKey}:${state.apiModuleSortDir}`;
       const devRowKeys = pageRows.map((pt) => `${pt.ts || pt.t}|${Number(pt.v).toFixed(2)}`);
       const tableSig = `${devCtxKey}#${devRowKeys.join(",")}`;
       if (state.lastDevTableSig !== tableSig) {
         state.lastDevTableSig = tableSig;
         const newDevKeys = applyRowMotion($("apiModuleTableBody"), apiModuleRowTracker, devCtxKey, devRowKeys);
 
-        $("apiModuleTableHead").innerHTML = `<tr><th>Thời gian (UTC+7)</th><th>Thiết bị</th><th>Thông số</th><th>Giá trị</th><th>Đơn vị</th><th>Nguồn</th></tr>`;
+        const dHdr = (lbl, k, t) => window.ERPTableSort ? window.ERPTableSort.headerHtml(lbl, k, state.apiModuleSortKey, state.apiModuleSortDir, t) : `<th>${escapeHtml(lbl)}</th>`;
+        $("apiModuleTableHead").innerHTML = `<tr>${dHdr("Thời gian (UTC+7)", "time")}<th data-no-sort="1">Thiết bị</th><th data-no-sort="1">Thông số</th>${dHdr("Giá trị", "value")}<th data-no-sort="1">Đơn vị</th><th data-no-sort="1">Nguồn</th></tr>`;
+        $("apiModuleTableHead").querySelectorAll("th[data-sort-key]").forEach((th) => {
+          th.addEventListener("click", () => {
+            const k = th.dataset.sortKey;
+            state.apiModuleSortDir = state.apiModuleSortKey === k ? (state.apiModuleSortDir === "asc" ? "desc" : "asc") : (k === "time" ? "desc" : "asc");
+            state.apiModuleSortKey = k;
+            state.apiModulePage = 1;
+            state.lastDevTableSig = "";
+            renderApiModuleDevice();
+          });
+        });
         $("apiModuleTableBody").innerHTML = pageRows.map((pt, idx) => {
           const rKey = devRowKeys[idx];
           const isNew = newDevKeys.has(rKey);
@@ -212,6 +226,7 @@
           tr.addEventListener("mouseenter", clearDot, { once: true });
           tr.addEventListener("click", clearDot, { once: true });
         });
+        window.ERPCellMotion?.apply($("apiModuleTableBody"), `apimod:dev:${dev?.id || ""}:${state.apiModuleMetric}`);
       }
 
       window.ERPCharts.renderRealtimeSeries($("apiModuleChartCanvas"), $("apiModuleChartTooltip"), {
@@ -304,7 +319,8 @@
       }
       if ($("apiModuleChartBadge")) $("apiModuleChartBadge").textContent = `${curV} ${fm.unit}`;
 
-      const sortedFcPoints = sortNewestFirst(fcPoints, (pt) => pt.ts || pt.t);
+      const fcGetter = (pt) => ({ value: pt.v, rain: pt.step?.precipitation_1h, wind: pt.step?.wind_speed, weather: pt.step?.symbol })[state.apiModuleSortKey] ?? (pt.ts || pt.t);
+      const sortedFcPoints = window.ERPTableSort ? window.ERPTableSort.sortList(fcPoints, fcGetter, state.apiModuleSortDir) : sortNewestFirst(fcPoints, (pt) => pt.ts || pt.t);
       const safePage = renderTablePagination(
         $("apiModulePagination"),
         sortedFcPoints.length,
@@ -321,12 +337,22 @@
         ? `Không có dữ liệu dự báo ngày ${escapeHtml(formatVnDateDisplay(state.apiModuleDate))}`
         : "Không có bản ghi dự báo cho thông số này";
 
-      $("apiModuleTableHead").innerHTML = `<tr><th>Thời gian (UTC+7)</th><th title="Trạng thái thời tiết tổng hợp">Thời tiết</th><th title="${escapeHtml(fm.tooltip)}">${escapeHtml(fm.title)}</th><th>Đơn vị</th><th title="Lượng mưa trong 1 giờ">Lượng mưa (1 giờ)</th><th title="Tốc độ gió trung bình">Tốc độ gió TB</th></tr>`;
+      const fHdr = (lbl, k, t) => window.ERPTableSort ? window.ERPTableSort.headerHtml(lbl, k, state.apiModuleSortKey, state.apiModuleSortDir, t) : `<th>${escapeHtml(lbl)}</th>`;
+      $("apiModuleTableHead").innerHTML = `<tr>${fHdr("Thời gian (UTC+7)", "time")}${fHdr("Thời tiết", "weather", "Trạng thái thời tiết tổng hợp")}${fHdr(fm.title, "value", fm.tooltip)}<th data-no-sort="1">Đơn vị</th>${fHdr("Lượng mưa (1 giờ)", "rain", "Lượng mưa trong 1 giờ")}${fHdr("Tốc độ gió TB", "wind", "Tốc độ gió trung bình")}</tr>`;
+      $("apiModuleTableHead").querySelectorAll("th[data-sort-key]").forEach((th) => {
+        th.addEventListener("click", () => {
+          const k = th.dataset.sortKey;
+          state.apiModuleSortDir = state.apiModuleSortKey === k ? (state.apiModuleSortDir === "asc" ? "desc" : "asc") : (k === "time" ? "desc" : "asc");
+          state.apiModuleSortKey = k;
+          state.apiModulePage = 1;
+          renderApiModuleDevice();
+        });
+      });
       $("apiModuleTableBody").innerHTML = pageRows.map((pt) => {
         const st = pt.step;
         const rainStr = st.precipitation_1h != null ? `${Number(st.precipitation_1h).toFixed(1)} mm` : "-";
         const windStr = st.wind_speed != null ? `${Number(st.wind_speed).toFixed(1)} km/h` : "-";
-        return `<tr>
+        return `<tr data-row-key="${escapeHtml(pt.ts || pt.t || "")}">
           <td data-label="Thời gian (UTC+7)" class="tabular-nums">${escapeHtml(formatTableDateTime(pt.ts || pt.t, pt.t || "-"))}</td>
           <td data-label="Thời tiết">${window.ERPIcons.weatherSymbolBadgeHtml(st.symbol)}</td>
           <td data-label="${escapeHtml(fm.title)}"><strong>${pt.v.toFixed(1)}</strong></td>
@@ -335,8 +361,9 @@
           <td data-label="Tốc độ gió TB">${escapeHtml(windStr)}</td>
         </tr>`;
       }).join("") || `<tr><td colspan="6">${emptyFcRow}</td></tr>`;
+      window.ERPCellMotion?.apply($("apiModuleTableBody"), `apimod:fc:${state.projectId}:${state.apiModuleForecastMetric}`);
 
-      const chartPts = fcPoints.slice(0, 36).map((p) => ({ t: p.t.slice(-5), ts: p.ts, v: p.v }));
+      const chartPts = fcPoints.slice(-400).map((p) => ({ t: p.t.slice(-5), ts: p.ts, v: p.v }));
       window.ERPCharts.renderRealtimeSeries($("apiModuleChartCanvas"), $("apiModuleChartTooltip"), {
         height: 290,
         title: `${loc?.name || "Forecast"} — ${fm.title}`,

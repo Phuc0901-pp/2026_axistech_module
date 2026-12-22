@@ -126,32 +126,49 @@
         const ms = parseTimestampMs(r.timestamp_utc);
         if (isFinite(ms)) rowByTs.set(ms, r);
       });
-      const derivedRows = dedupeRowsByMinute(
+      let derivedRows = dedupeRowsByMinute(
         pts.map((p) => {
           const ms = parseTimestampMs(p.ts);
           return rowByTs.get(ms) || { timestamp_utc: p.ts, metric: metricName, depth_level: null, value: p.v, unit: metricUnit };
         }),
         (r) => r.timestamp_utc
       );
+      if (window.ERPTableSort) {
+        derivedRows = window.ERPTableSort.sortList(derivedRows, (r) => state.sortKey === "value" ? r.value : (state.sortKey === "depth" ? r.depth_level : r.timestamp_utc), state.sortDir);
+      }
       const safePage = renderPagination(derivedRows.length, state.page, () => { if (state.data) renderDeviceView(state.data); });
       state.page = safePage;
       const devPageSize = getTablePageSize();
       displayDevRows = derivedRows.slice((safePage - 1) * devPageSize, safePage * devPageSize);
     } else {
       renderPagination(tbl.total || 0, tbl.page || state.page);
-      displayDevRows = dedupeRowsByMinute(tbl.rows || [], (r) => r.timestamp_utc);
+      displayDevRows = (state.sortKey === "time" && state.sortDir === "desc")
+        ? dedupeRowsByMinute(tbl.rows || [], (r) => r.timestamp_utc)
+        : (tbl.rows || []);
     }
     const emptyDevMsg = state.filterDate
       ? `Không có dữ liệu ngày ${escapeHtml(formatVnDateDisplay(state.filterDate))}`
       : "Không có bản ghi cho thông số này";
-    const stDevCtxKey = `sdev:${state.activeCompositeItem?.token || state.token}:${metricName}:${state.page}:${state.filterDate}`;
+    const stDevCtxKey = `sdev:${state.activeCompositeItem?.token || state.token}:${metricName}:${state.page}:${state.filterDate}:${state.sortKey}:${state.sortDir}`;
     const stDevKeys = displayDevRows.map((r) => `${r.timestamp_utc || ""}|${r.value != null ? Number(r.value).toFixed(2) : "-"}`);
     const stTableSig = `${stDevCtxKey}#${stDevKeys.join(",")}`;
     if (state.lastTableSig !== stTableSig) {
       state.lastTableSig = stTableSig;
       const newStKeys = applyStandaloneRowMotion($("standaloneTableBody"), stDevCtxKey, stDevKeys);
 
-      $("standaloneTableHead").innerHTML = `<tr><th>Thời gian (UTC+7)</th><th>Thông số</th><th>Độ sâu</th><th>Giá trị</th><th>Đơn vị</th><th>Nguồn</th></tr>`;
+      const sHdr = (lbl, k, t) => window.ERPTableSort ? window.ERPTableSort.headerHtml(lbl, k, state.sortKey, state.sortDir, t) : `<th>${escapeHtml(lbl)}</th>`;
+      $("standaloneTableHead").innerHTML = `<tr>${sHdr("Thời gian (UTC+7)", "time")}<th data-no-sort="1">Thông số</th>${sHdr("Độ sâu", "depth")}${sHdr("Giá trị", "value")}<th data-no-sort="1">Đơn vị</th><th data-no-sort="1">Nguồn</th></tr>`;
+      $("standaloneTableHead").querySelectorAll("th[data-sort-key]").forEach((th) => {
+        th.addEventListener("click", () => {
+          const k = th.dataset.sortKey;
+          state.sortDir = state.sortKey === k ? (state.sortDir === "asc" ? "desc" : "asc") : (k === "time" ? "desc" : "asc");
+          state.sortKey = k;
+          state.page = 1;
+          state.lastTableSig = "";
+          if (state.filterDate && state.data) renderDeviceView(state.data);
+          else refreshModule({ skipBundleRefetch: state.mode === "composite" });
+        });
+      });
       $("standaloneTableBody").innerHTML = displayDevRows.map((r, idx) => {
         const rm = window.ERPIcons.getMetricMeta(r.metric, r.depth_level);
         const rKey = stDevKeys[idx];
@@ -178,6 +195,7 @@
         tr.addEventListener("mouseenter", clearDot, { once: true });
         tr.addEventListener("click", clearDot, { once: true });
       });
+      window.ERPCellMotion?.apply($("standaloneTableBody"), `standalone:dev:${state.activeCompositeItem?.token || state.token}:${metricName}`);
     }
 
     window.ERPCharts.renderRealtimeSeries($("standaloneChartCanvas"), $("standaloneChartTooltip"), {
@@ -253,7 +271,7 @@
     }));
     const filteredFcPts = filterPointsByVnDate(allFcPts, state.filterDate);
     syncStandaloneDateHint(state.filterDate, filteredFcPts.length);
-    const pts = filteredFcPts.slice(0, 36);
+    const pts = filteredFcPts.slice(-400);
     const vals = pts.map((p) => p.v).filter((n) => isFinite(n));
     const minV = vals.length ? Math.min(...vals) : null;
     const maxV = vals.length ? Math.max(...vals) : null;
@@ -280,28 +298,41 @@
         const ms = parseTimestampMs(r.time_utc || r.time_local);
         if (isFinite(ms)) rowByTs.set(ms, r);
       });
-      const derivedFcRows = sortNewestFirst(
-        filteredFcPts.map((p) => {
-          const ms = parseTimestampMs(p.ts);
-          return rowByTs.get(ms) || { time_utc: p.ts, value: p.v, unit: fcUnit, symbol: null, precipitation_1h: null, wind_speed: null };
-        }),
-        (r) => r.time_utc || r.time_local
-      );
+      let derivedFcRows = filteredFcPts.map((p) => {
+        const ms = parseTimestampMs(p.ts);
+        return rowByTs.get(ms) || { time_utc: p.ts, value: p.v, unit: fcUnit, symbol: null, precipitation_1h: null, wind_speed: null };
+      });
+      const fcValFn = (r) => ({ value: r.value, rain: r.precipitation_1h, wind: r.wind_speed, weather: r.symbol })[state.sortKey] ?? (r.time_utc || r.time_local);
+      derivedFcRows = window.ERPTableSort ? window.ERPTableSort.sortList(derivedFcRows, fcValFn, state.sortDir) : sortNewestFirst(derivedFcRows, (r) => r.time_utc || r.time_local);
       const safePage = renderPagination(derivedFcRows.length, state.page, () => { if (state.data) renderForecastView(state.data); });
       state.page = safePage;
       const fcPageSize = getTablePageSize();
       displayFcRows = derivedFcRows.slice((safePage - 1) * fcPageSize, safePage * fcPageSize);
     } else {
       renderPagination(tbl.total || 0, tbl.page || state.page);
-      displayFcRows = sortNewestFirst(tbl.rows || [], (r) => r.time_utc || r.time_local);
+      displayFcRows = (state.sortKey === "time" && state.sortDir === "desc")
+        ? sortNewestFirst(tbl.rows || [], (r) => r.time_utc || r.time_local)
+        : (tbl.rows || []);
     }
     const emptyFcMsg = state.filterDate
       ? `Không có dữ liệu dự báo ngày ${escapeHtml(formatVnDateDisplay(state.filterDate))}`
       : "Không có dữ liệu dự báo";
     state.lastTableSig = "";
-    $("standaloneTableHead").innerHTML = `<tr><th>Thời gian (UTC+7)</th><th title="Trạng thái thời tiết tổng hợp">Thời tiết</th><th title="${escapeHtml(fm.tooltip)}">${escapeHtml(fm.title)}</th><th>Đơn vị</th><th title="Lượng mưa trong 1 giờ">Lượng mưa (1 giờ)</th><th title="Tốc độ gió trung bình">Tốc độ gió TB</th></tr>`;
+    const fHdr = (lbl, k, t) => window.ERPTableSort ? window.ERPTableSort.headerHtml(lbl, k, state.sortKey, state.sortDir, t) : `<th>${escapeHtml(lbl)}</th>`;
+    $("standaloneTableHead").innerHTML = `<tr>${fHdr("Thời gian (UTC+7)", "time")}${fHdr("Thời tiết", "weather", "Trạng thái thời tiết tổng hợp")}${fHdr(fm.title, "value", fm.tooltip)}<th data-no-sort="1">Đơn vị</th>${fHdr("Lượng mưa (1 giờ)", "rain", "Lượng mưa trong 1 giờ")}${fHdr("Tốc độ gió TB", "wind", "Tốc độ gió trung bình")}</tr>`;
+    $("standaloneTableHead").querySelectorAll("th[data-sort-key]").forEach((th) => {
+      th.addEventListener("click", () => {
+        const k = th.dataset.sortKey;
+        state.sortDir = state.sortKey === k ? (state.sortDir === "asc" ? "desc" : "asc") : (k === "time" ? "desc" : "asc");
+        state.sortKey = k;
+        state.page = 1;
+        state.lastTableSig = "";
+        if (state.filterDate && state.data) renderForecastView(state.data);
+        else refreshModule({ skipBundleRefetch: state.mode === "composite" });
+      });
+    });
     $("standaloneTableBody").innerHTML = displayFcRows.map((r) => `
-      <tr>
+      <tr data-row-key="${escapeHtml(r.time_utc || r.time_local || "")}">
         <td data-label="Thời gian (UTC+7)" class="tabular-nums">${escapeHtml(formatTableDateTime(r.time_utc || r.time_local, "-"))}</td>
         <td data-label="Thời tiết">${window.ERPIcons.weatherSymbolBadgeHtml(r.symbol)}</td>
         <td data-label="${escapeHtml(fm.title)}"><strong>${r.value != null ? Number(r.value).toFixed(1) : "-"}</strong></td>
@@ -310,6 +341,7 @@
         <td data-label="Tốc độ gió TB">${r.wind_speed != null ? `${Number(r.wind_speed).toFixed(1)} km/h` : "-"}</td>
       </tr>
     `).join("") || `<tr><td colspan="6">${emptyFcMsg}</td></tr>`;
+    window.ERPCellMotion?.apply($("standaloneTableBody"), `standalone:fc:${state.activeCompositeItem?.token || state.token}:${state.metric}`);
 
     window.ERPCharts.renderRealtimeSeries($("standaloneChartCanvas"), $("standaloneChartTooltip"), {
       height: 290,
@@ -516,7 +548,7 @@
       }
 
       const pageSize = getTablePageSize();
-      const cacheKey = `${targetKind}:${targetToken}:${state.metric || ""}:${state.page}:${pageSize}`;
+      const cacheKey = `${targetKind}:${targetToken}:${state.metric || ""}:${state.page}:${pageSize}:${state.sortKey}:${state.sortDir}`;
       if (!isBg) {
         if (state.itemCache.has(cacheKey)) {
           clearPairSkeleton();
@@ -536,6 +568,8 @@
       if (state.metric) params.set("metric", state.metric);
       params.set("page", String(state.page));
       params.set("page_size", String(pageSize));
+      params.set("sort_by", state.sortKey);
+      params.set("sort_dir", state.sortDir);
       if (targetKind === "devices") params.set("hours", "720");
 
       const res = await fetch(`${base}?${params.toString()}`, { signal: ctrl.signal });

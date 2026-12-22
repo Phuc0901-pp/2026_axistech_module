@@ -449,6 +449,49 @@ func (s *Store) SaveForecast(projectID string, bundle *domain.ProjectForecastBun
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if prev := s.forecasts[projectID]; prev != nil && len(prev.MetNorway.Steps) > 0 {
+		merged := make(map[string]domain.ForecastStep, len(prev.MetNorway.Steps)+len(bundle.MetNorway.Steps))
+		for _, st := range prev.MetNorway.Steps {
+			if st.TimeUTC.IsZero() {
+				continue
+			}
+			merged[st.TimeUTC.UTC().Truncate(time.Minute).Format(time.RFC3339)] = st
+		}
+		for _, st := range bundle.MetNorway.Steps {
+			if st.TimeUTC.IsZero() {
+				continue
+			}
+			merged[st.TimeUTC.UTC().Truncate(time.Minute).Format(time.RFC3339)] = st
+		}
+		steps := make([]domain.ForecastStep, 0, len(merged))
+		for _, st := range merged {
+			steps = append(steps, st)
+		}
+		sort.Slice(steps, func(i, j int) bool {
+			return steps[i].TimeUTC.Before(steps[j].TimeUTC)
+		})
+		const maxForecastSteps = 720
+		if len(steps) > maxForecastSteps {
+			steps = steps[len(steps)-maxForecastSteps:]
+		}
+		now := time.Now().UTC()
+		bestIdx := 0
+		var bestDiff time.Duration = -1
+		for i, st := range steps {
+			d := st.TimeUTC.Sub(now)
+			if d < 0 {
+				d = -d
+			}
+			if bestDiff < 0 || d < bestDiff {
+				bestDiff = d
+				bestIdx = i
+			}
+		}
+		copied := *bundle
+		copied.MetNorway.Steps = steps
+		copied.MetNorway.CurrentStepIndex = bestIdx
+		bundle = &copied
+	}
 	s.forecasts[projectID] = bundle
 	_ = s.persistLocked()
 }

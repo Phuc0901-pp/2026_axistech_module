@@ -671,3 +671,103 @@ func TestGUT099_AllSourceFilesUnder800Lines(t *testing.T) {
 		t.Fatal("module-view.js must not show Batt or RSSI inside standalone header subtitle")
 	}
 }
+
+func TestGUT100_TableSortingServerAndClient(t *testing.T) {
+	_, store, router := newGovWaveTestEnv(t)
+	pid := store.GetProjects()[0].ID
+	devID := store.GetDevices(pid)[0].ID
+	t0 := time.Date(2026, 12, 22, 8, 0, 0, 0, time.UTC)
+	v1, v2, v3 := 25.0, 35.0, 29.0
+	store.BulkIngestReadings(pid, []domain.TelemetryReading{
+		{DeviceID: devID, Metric: "temperature", Value: &v1, Unit: "°C", TimestampUTC: t0},
+		{DeviceID: devID, Metric: "temperature", Value: &v2, Unit: "°C", TimestampUTC: t0.Add(1 * time.Hour)},
+		{DeviceID: devID, Metric: "temperature", Value: &v3, Unit: "°C", TimestampUTC: t0.Add(2 * time.Hour)},
+	})
+	fLat, fLon := 11.69, 106.84
+	f1, f2 := 26.0, 30.0
+	store.SaveForecast(pid, &domain.ProjectForecastBundle{
+		ProjectID: pid,
+		MetNorway: domain.WeatherForecastReport{
+			Provider: "MET Norway",
+			Status:   "CONNECTED",
+			Location: &domain.ForecastLocation{Name: "Long Tân", Latitude: &fLat, Longitude: &fLon},
+			Steps: []domain.ForecastStep{
+				{TimeUTC: t0, Temperature: &f1},
+				{TimeUTC: t0.Add(1 * time.Hour), Temperature: &f2},
+			},
+		},
+	})
+
+	catReq := httptest.NewRequest(http.MethodGet, "/api/tbsgagtech/v1/modules/catalog", nil)
+	catReq.Header.Set("X-API-Key", "gov-wave-key")
+	catRec := httptest.NewRecorder()
+	router.ServeHTTP(catRec, catReq)
+	var cat struct {
+		Devices   []struct{ Token string `json:"token"` } `json:"devices"`
+		Forecasts []struct{ Token string `json:"token"` } `json:"forecasts"`
+	}
+	_ = json.Unmarshal(catRec.Body.Bytes(), &cat)
+
+	// 1. Device module sort_by=value asc/desc
+	for _, tc := range []struct {
+		dir  string
+		want float64
+	}{{"asc", 25.0}, {"desc", 35.0}} {
+		rec := httptest.NewRecorder()
+		router.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/tbsgagtech/v1/modules/devices/"+url.PathEscape(cat.Devices[0].Token)+"?metric=temperature&sort_by=value&sort_dir="+tc.dir+"&hours=720", nil))
+		var out struct {
+			Table struct {
+				Rows []domain.TelemetryReading `json:"rows"`
+			} `json:"table"`
+		}
+		_ = json.Unmarshal(rec.Body.Bytes(), &out)
+		if len(out.Table.Rows) < 3 || out.Table.Rows[0].Value == nil || *out.Table.Rows[0].Value != tc.want {
+			t.Fatalf("device sort_by=value %s want first=%v, got %+v", tc.dir, tc.want, out.Table.Rows)
+		}
+	}
+
+	// 2. Forecast module sort_by=time asc/desc
+	fcAsc := httptest.NewRecorder()
+	router.ServeHTTP(fcAsc, httptest.NewRequest(http.MethodGet, "/api/tbsgagtech/v1/modules/forecast/"+url.PathEscape(cat.Forecasts[0].Token)+"?metric=temperature&sort_by=time&sort_dir=asc", nil))
+	var fcOut struct {
+		Table struct {
+			Rows []struct {
+				TimeUTC string `json:"time_utc"`
+			} `json:"rows"`
+		} `json:"table"`
+	}
+	_ = json.Unmarshal(fcAsc.Body.Bytes(), &fcOut)
+	if len(fcOut.Table.Rows) < 2 || fcOut.Table.Rows[0].TimeUTC > fcOut.Table.Rows[1].TimeUTC {
+		t.Fatalf("forecast sort_by=time asc failed: %+v", fcOut.Table.Rows)
+	}
+
+	// 3. Composite compare sort_by=pct desc
+	cmpReq := httptest.NewRequest(http.MethodPost, "/api/tbsgagtech/v1/modules/composite",
+		strings.NewReader(`{"title":"CMP100","device_tokens":["`+cat.Devices[0].Token+`"],"forecast_tokens":["`+cat.Forecasts[0].Token+`"]}`))
+	cmpReq.Header.Set("X-API-Key", "gov-wave-key")
+	cmpReq.Header.Set("Content-Type", "application/json")
+	cmpRec := httptest.NewRecorder()
+	router.ServeHTTP(cmpRec, cmpReq)
+	var cmpOut struct{ Token string `json:"token"` }
+	_ = json.Unmarshal(cmpRec.Body.Bytes(), &cmpOut)
+	cmpList := httptest.NewRecorder()
+	router.ServeHTTP(cmpList, httptest.NewRequest(http.MethodGet, "/api/tbsgagtech/v1/modules/composite/compare?token="+url.QueryEscape(cmpOut.Token)+"&metric=temperature&sort_by=pct&sort_dir=desc", nil))
+	var cOut struct {
+		Items []struct {
+			PctDiff float64 `json:"pct_diff"`
+		} `json:"items"`
+	}
+	_ = json.Unmarshal(cmpList.Body.Bytes(), &cOut)
+	if len(cOut.Items) < 2 || cOut.Items[0].PctDiff < cOut.Items[1].PctDiff {
+		t.Fatalf("composite compare sort_by=pct desc failed: %+v", cOut.Items)
+	}
+
+	// 4. Frontend sort helper & CSS
+	iconsRec := httptest.NewRecorder()
+	router.ServeHTTP(iconsRec, httptest.NewRequest(http.MethodGet, "/js/icons.js", nil))
+	cssRec := httptest.NewRecorder()
+	router.ServeHTTP(cssRec, httptest.NewRequest(http.MethodGet, "/css/app.css", nil))
+	if !strings.Contains(iconsRec.Body.String(), "ERPTableSort") || !strings.Contains(cssRec.Body.String(), ".sortable-th") {
+		t.Fatal("missing ERPTableSort in icons.js or .sortable-th in app.css")
+	}
+}

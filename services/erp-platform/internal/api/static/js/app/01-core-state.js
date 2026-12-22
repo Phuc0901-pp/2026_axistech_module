@@ -50,6 +50,8 @@
     apiModuleForecastMetric: "temperature",
     apiModulePage: 1,
     apiModuleDate: "",
+    apiModuleSortKey: "time",
+    apiModuleSortDir: "desc",
     compositeSelectedDevices: new Set(),
     compositeSelectedForecasts: new Set(),
     compositeResult: null,

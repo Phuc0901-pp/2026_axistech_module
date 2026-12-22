@@ -216,16 +216,16 @@
       </div>
       <div class="table-wrap">
         <table class="data-table compact tabular-nums mobile-cards">
-          <thead>
+          <thead id="compositeCompareHead">
             <tr>
-              <th>Thời gian (UTC+7)</th>
-              <th>Nguồn A &amp; Thông số</th>
-              <th>Giá trị A</th>
-              <th>Nguồn B &amp; Giờ dự báo</th>
-              <th>Giá trị B</th>
-              <th>Chênh lệch</th>
-              <th>Sai lệch (%)</th>
-              <th id="compareDeleteColHead" hidden>Xóa</th>
+              <th class="sortable-th is-sorted" data-sort-key="time" aria-sort="descending"><span class="sort-th-inner"><span>Thời gian (UTC+7)</span><span class="sort-ind" aria-hidden="true">↓</span></span></th>
+              <th class="sortable-th" data-sort-key="source_a" aria-sort="none"><span class="sort-th-inner"><span>Nguồn A &amp; Thông số</span><span class="sort-ind" aria-hidden="true">⇅</span></span></th>
+              <th class="sortable-th" data-sort-key="value_a" aria-sort="none"><span class="sort-th-inner"><span>Giá trị A</span><span class="sort-ind" aria-hidden="true">⇅</span></span></th>
+              <th class="sortable-th" data-sort-key="source_b" aria-sort="none"><span class="sort-th-inner"><span>Nguồn B &amp; Giờ dự báo</span><span class="sort-ind" aria-hidden="true">⇅</span></span></th>
+              <th class="sortable-th" data-sort-key="value_b" aria-sort="none"><span class="sort-th-inner"><span>Giá trị B</span><span class="sort-ind" aria-hidden="true">⇅</span></span></th>
+              <th class="sortable-th" data-sort-key="diff" aria-sort="none"><span class="sort-th-inner"><span>Chênh lệch</span><span class="sort-ind" aria-hidden="true">⇅</span></span></th>
+              <th class="sortable-th" data-sort-key="pct" aria-sort="none"><span class="sort-th-inner"><span>Sai lệch (%)</span><span class="sort-ind" aria-hidden="true">⇅</span></span></th>
+              <th id="compareDeleteColHead" data-no-sort="1" hidden>Xóa</th>
             </tr>
           </thead>
           <tbody id="compositeCompareTableBody"></tbody>
