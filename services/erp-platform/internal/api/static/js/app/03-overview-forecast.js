@@ -207,7 +207,9 @@
       </div>
     `).join("") || `<div class="kpi-sub">No forecast days available</div>`;
 
-    const fcStepsAll = sortNewestFirst(steps.slice(0, 24), (s) => s.time_utc || s.time_local);
+    const curIdx = Math.max(0, Math.min(Math.max(0, steps.length - 1), met.current_step_index || 0));
+    const upcomingSteps = steps.slice(curIdx, curIdx + 24);
+    const fcStepsAll = sortNewestFirst(upcomingSteps, (s) => s.time_utc || s.time_local);
     const safeFcPage = renderTablePagination(
       ensureTablePager("forecastStepsBody", "forecastStepsPagination"),
       fcStepsAll.length,
@@ -221,24 +223,30 @@
     );
     state.forecastStepsPage = safeFcPage;
     const fcSlice = fcStepsAll.slice((safeFcPage - 1) * PAGE_SIZE, safeFcPage * PAGE_SIZE);
-    $("forecastStepsBody").innerHTML = fcSlice.map((s) => `
+    $("forecastStepsBody").innerHTML = fcSlice.map((s) => {
+      const is6h = (s.interval_hours || 1) >= 6;
+      const badge6h = is6h ? `<span class="badge badge-ok" style="margin-left:6px;font-size:0.68rem;padding:1px 6px;">6h</span>` : "";
+      const rainCell = s.precipitation_1h != null
+        ? f(s.precipitation_1h)
+        : (is6h && s.precipitation_6h != null ? `${f(s.precipitation_6h)} (6h)` : "-");
+      return `
       <tr class="tabular-nums">
-        <td data-label="Time (UTC+7)">${escapeHtml(formatTableDateTime(s.time_utc || s.time_local, "-"))}</td>
+        <td data-label="Time (UTC+7)">${escapeHtml(formatTableDateTime(s.time_utc || s.time_local, "-"))}${badge6h}</td>
         <td data-label="Temp (°C)">${escapeHtml(f(s.temperature))}</td>
         <td data-label="Feels (°C)">${escapeHtml(f(s.feels_like))}</td>
         <td data-label="RH (%)">${escapeHtml(f(s.humidity))}</td>
         <td data-label="Pressure (hPa)">${escapeHtml(f(s.pressure))}</td>
         <td data-label="Wind (km/h)">${escapeHtml(f(s.wind_speed))}</td>
-        <td data-label="Rain 1h (mm)">${escapeHtml(f(s.precipitation_1h))}</td>
+        <td data-label="Rain 1h (mm)">${escapeHtml(rainCell)}</td>
         <td data-label="Cloud (%)">${escapeHtml(f(s.cloud_cover))}</td>
         <td data-label="UV">${escapeHtml(f(s.uv_index))}</td>
         <td data-label="Symbol">${window.ERPIcons.weatherSymbolBadgeHtml(s.symbol)}</td>
-      </tr>
-    `).join("") || '<tr><td colspan="10">No hourly forecast steps</td></tr>';
+      </tr>`;
+    }).join("") || '<tr><td colspan="10">No hourly forecast steps</td></tr>';
 
-    window.ERPCharts.renderForecastChart($("forecastCanvas"), $("forecastTooltip"), steps);
+    window.ERPCharts.renderForecastChart($("forecastCanvas"), $("forecastTooltip"), upcomingSteps);
 
-    const fcSteps = steps.slice(0, 24);
+    const fcSteps = upcomingSteps;
     const curSymbolHtml = cur ? window.ERPIcons.weatherSymbolBadgeHtml(cur.symbol) : "";
     if ($("forecastSymbolStrip")) {
       $("forecastSymbolStrip").innerHTML = fcSteps.slice(0, 10).map((s) => {
@@ -292,7 +300,7 @@
         accentColor: "#0ea5e9",
         chartType: "bar",
         badgeHtml: curSymbolHtml,
-        series: [{ label: "Lượng mưa (1 giờ)", unit: "mm", color: "#0ea5e9", points: fcPts((s) => s.precipitation_1h ?? s.precipitation_6h ?? 0) }],
+        series: [{ label: "Lượng mưa (1 giờ)", unit: "mm", color: "#0ea5e9", points: fcPts((s) => s.precipitation_1h ?? ((s.interval_hours || 1) >= 6 ? s.precipitation_6h : null) ?? 0) }],
       },
       {
         id: "fc_rh",

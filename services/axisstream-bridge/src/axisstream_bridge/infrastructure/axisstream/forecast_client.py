@@ -70,6 +70,7 @@ class AxisStreamForecastClient:
                 continue
             next1 = s.get("next1h") or {}
             next6 = s.get("next6h") or {}
+            next12 = s.get("next12h") or {}
             temp_val = s.get("airTemperature") if s.get("airTemperature") is not None else s.get("temperature")
             rh_val = s.get("relativeHumidity") if s.get("relativeHumidity") is not None else s.get("humidity")
             pres_val = s.get("airPressure") if s.get("airPressure") is not None else s.get("pressure")
@@ -101,7 +102,7 @@ class AxisStreamForecastClient:
                         if next1.get("probabilityOfPrecipitation") is not None
                         else next6.get("probabilityOfPrecipitation")
                     ),
-                    symbol=str(next1.get("symbol") or next6.get("symbol") or ""),
+                    symbol=str(next1.get("symbol") or next6.get("symbol") or next12.get("symbol") or ""),
                 )
             )
 

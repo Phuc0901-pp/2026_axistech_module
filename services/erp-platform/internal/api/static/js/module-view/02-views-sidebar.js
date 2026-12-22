@@ -213,6 +213,7 @@
         updateStandaloneStats(winStats, "Mới nhất", latestBadgeLabel, isWindDirMetric ? "" : statsUnit, 2);
       },
     });
+    window.ERPIcons?.refresh();
   }
 
   function renderForecastView(d) {
@@ -268,6 +269,11 @@
       t: window.ERPTime.formatHHMM(p.t, ""),
       ts: p.t,
       v: Number(p.v),
+      ih: p.ih || 1,
+      sym: p.sym || "",
+      r1: p.r1 ?? null,
+      r6: p.r6 ?? null,
+      ws: p.ws ?? null,
     }));
     const filteredFcPts = filterPointsByVnDate(allFcPts, state.filterDate);
     syncStandaloneDateHint(state.filterDate, filteredFcPts.length);
@@ -276,7 +282,9 @@
     const minV = vals.length ? Math.min(...vals) : null;
     const maxV = vals.length ? Math.max(...vals) : null;
     const avgV = vals.length ? (vals.reduce((a, b) => a + b, 0) / vals.length) : null;
-    const nowV = vals.length ? vals[0].toFixed(1) : "-";
+    const nowV = !state.filterDate && cur && cur[state.metric] != null
+      ? Number(cur[state.metric]).toFixed(1)
+      : (vals.length ? vals[0].toFixed(1) : "-");
 
     $("standaloneMetricTitle").innerHTML = `${window.ERPIcons.iconHtml("cloud-sun-rain", 16)}<span title="${escapeHtml(fm.tooltip)}">1 Bảng dữ liệu + 1 Đồ thị — ${escapeHtml(fm.title)}</span>`;
     updateStandaloneStats(
@@ -300,9 +308,9 @@
       });
       let derivedFcRows = filteredFcPts.map((p) => {
         const ms = parseTimestampMs(p.ts);
-        return rowByTs.get(ms) || { time_utc: p.ts, value: p.v, unit: fcUnit, symbol: null, precipitation_1h: null, wind_speed: null };
+        return rowByTs.get(ms) || { time_utc: p.ts, value: p.v, unit: fcUnit, interval_hours: p.ih || 1, symbol: p.sym || "", precipitation_1h: p.r1 ?? null, precipitation_6h: p.r6 ?? null, wind_speed: p.ws ?? null };
       });
-      const fcValFn = (r) => ({ value: r.value, rain: r.precipitation_1h, wind: r.wind_speed, weather: r.symbol })[state.sortKey] ?? (r.time_utc || r.time_local);
+      const fcValFn = (r) => ({ value: r.value, rain: r.precipitation_1h ?? ((r.interval_hours || 1) >= 6 ? r.precipitation_6h : null), wind: r.wind_speed, weather: r.symbol })[state.sortKey] ?? (r.time_utc || r.time_local);
       derivedFcRows = window.ERPTableSort ? window.ERPTableSort.sortList(derivedFcRows, fcValFn, state.sortDir) : sortNewestFirst(derivedFcRows, (r) => r.time_utc || r.time_local);
       const safePage = renderPagination(derivedFcRows.length, state.page, () => { if (state.data) renderForecastView(state.data); });
       state.page = safePage;
@@ -331,16 +339,22 @@
         else refreshModule({ skipBundleRefetch: state.mode === "composite" });
       });
     });
-    $("standaloneTableBody").innerHTML = displayFcRows.map((r) => `
+    $("standaloneTableBody").innerHTML = displayFcRows.map((r) => {
+      const is6h = (r.interval_hours || 1) >= 6;
+      const badge6h = is6h ? `<span class="badge badge-ok" style="margin-left:6px;font-size:0.68rem;padding:1px 6px;">6h</span>` : "";
+      const rainStr = r.precipitation_1h != null
+        ? `${Number(r.precipitation_1h).toFixed(1)} mm`
+        : (is6h && r.precipitation_6h != null ? `${Number(r.precipitation_6h).toFixed(1)} mm (6h)` : "-");
+      return `
       <tr data-row-key="${escapeHtml(r.time_utc || r.time_local || "")}">
-        <td data-label="Thời gian (UTC+7)" class="tabular-nums">${escapeHtml(formatTableDateTime(r.time_utc || r.time_local, "-"))}</td>
+        <td data-label="Thời gian (UTC+7)" class="tabular-nums">${escapeHtml(formatTableDateTime(r.time_utc || r.time_local, "-"))}${badge6h}</td>
         <td data-label="Thời tiết">${window.ERPIcons.weatherSymbolBadgeHtml(r.symbol)}</td>
         <td data-label="${escapeHtml(fm.title)}"><strong>${r.value != null ? Number(r.value).toFixed(1) : "-"}</strong></td>
         <td data-label="Đơn vị">${escapeHtml(r.unit || fm.unit)}</td>
-        <td data-label="Lượng mưa (1 giờ)">${r.precipitation_1h != null ? `${Number(r.precipitation_1h).toFixed(1)} mm` : "-"}</td>
+        <td data-label="Lượng mưa (1 giờ)">${escapeHtml(rainStr)}</td>
         <td data-label="Tốc độ gió TB">${r.wind_speed != null ? `${Number(r.wind_speed).toFixed(1)} km/h` : "-"}</td>
-      </tr>
-    `).join("") || `<tr><td colspan="6">${emptyFcMsg}</td></tr>`;
+      </tr>`;
+    }).join("") || `<tr><td colspan="6">${emptyFcMsg}</td></tr>`;
     window.ERPCellMotion?.apply($("standaloneTableBody"), `standalone:fc:${state.activeCompositeItem?.token || state.token}:${state.metric}`);
 
     window.ERPCharts.renderRealtimeSeries($("standaloneChartCanvas"), $("standaloneChartTooltip"), {
@@ -357,6 +371,7 @@
         updateStandaloneStats(winStats, "Hiện tại", nowV, fcUnit, 1);
       },
     });
+    window.ERPIcons?.refresh();
   }
 
   function renderCompositeSidebar(bundle) {
@@ -420,7 +435,7 @@
       fcNav.innerHTML = fcs.map((item) => {
         const isAct = state.activeCompositeItem && state.activeCompositeItem.kind === "forecast" && state.activeCompositeItem.token === item.token;
         return `<button type="button" class="composite-nav-item ${isAct ? "active" : ""}" data-cmp-kind="forecast" data-cmp-token="${escapeHtml(item.token)}">
-          <span class="composite-nav-name">${window.ERPIcons.weatherSymbolHtml(item.current?.symbol || "cloud-sun", 14)}<span>${escapeHtml(item.name || "Dự báo")}</span></span>
+          <span class="composite-nav-name">${window.ERPIcons.weatherSymbolHtml(item.current?.symbol || "", 14)}<span>${escapeHtml(item.name || "Dự báo")}</span></span>
         </button>`;
       }).join("") || `<div class="kpi-sub" style="padding:4px 6px;">Không có dự báo</div>`;
       fcNav.querySelectorAll("[data-cmp-token]").forEach((btn) => {

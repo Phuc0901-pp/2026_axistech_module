@@ -184,6 +184,14 @@ def test_ut_059_metnorway_forecast_mapper() -> None:
                 "cloudCover": 82.0,
                 "next1h": {"symbol": "partlycloudy_day", "precipitation": 0.0},
             },
+            {
+                "time": "2026-11-26T15:00:00Z",
+                "timeLocal": "2026-11-26T22:00",
+                "intervalHours": 6,
+                "isNight": True,
+                "temperature": 25.0,
+                "next12h": {"symbol": "cloudy"},
+            },
         ],
     }
     report = AxisStreamForecastClient.map_metnorway_payload(raw)
@@ -197,6 +205,7 @@ def test_ut_059_metnorway_forecast_mapper() -> None:
     assert report.steps[1].pressure == 1014.1
     assert report.steps[1].uv_index == 5.2
     assert report.steps[1].dew_point == 22.6
+    assert report.steps[2].symbol == "cloudy"
 
 
 @respx.mock

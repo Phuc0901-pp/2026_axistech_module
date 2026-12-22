@@ -279,7 +279,7 @@ window.ERPCharts = (() => {
     }
 
     const temps = pts.map((s) => Number(s.temperature));
-    const rains = pts.map((s) => Number(s.precipitation_1h ?? s.precipitation_6h ?? 0));
+    const rains = pts.map((s) => Number(s.precipitation_1h ?? ((s.interval_hours || 1) >= 6 ? s.precipitation_6h : null) ?? 0));
     const minT = Math.min(...temps) - 2;
     const maxT = Math.max(...temps) + 2;
     const maxR = Math.max(2, ...rains);
@@ -338,10 +338,13 @@ window.ERPCharts = (() => {
       const dtText = window.ERPTime
         ? window.ERPTime.formatDateTime(st.time_utc || st.time_local, "-")
         : (st.time_local || st.time_utc);
+      const is6hRain = (st.interval_hours || 1) >= 6 && st.precipitation_1h == null && st.precipitation_6h != null;
+      const rainLbl = is6hRain ? "Rain (6h)" : "Rain";
+      const rainNum = is6hRain ? st.precipitation_6h : (st.precipitation_1h ?? 0);
       tooltip.innerHTML = `
         <strong>${escapeHtml(dtText)} (UTC+7)</strong><br>
         Temp: <b>${escapeHtml(Number(st.temperature).toFixed(1))}°C</b> (Feels ${escapeHtml(st.feels_like != null ? Number(st.feels_like).toFixed(1) : "-")}°C)<br>
-        Rain: <b>${escapeHtml(Number(st.precipitation_1h ?? st.precipitation_6h ?? 0).toFixed(1))} mm</b> · RH: ${escapeHtml(st.humidity ?? "-")}%
+        ${rainLbl}: <b>${escapeHtml(Number(rainNum).toFixed(1))} mm</b> · RH: ${escapeHtml(st.humidity ?? "-")}%
       `;
       positionTooltip(canvas, tooltip, rect, best.x, best.y, 195, 45);
     });

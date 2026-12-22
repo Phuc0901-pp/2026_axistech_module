@@ -517,7 +517,7 @@ class DemoAxisStreamProvider:
         return rows
 
     async def fetch_project_forecast(self, project_id: str) -> ProjectForecastBundle:
-        now = datetime.now(timezone.utc)
+        now = datetime.now(timezone.utc).replace(minute=0, second=0, microsecond=0)
         loc = ForecastLocation(
             name="67700, Long Tân, Long Hà, Đồng Nai, Vietnam"
             if project_id == DEMO_PROJECT_TANBAO_ID
@@ -539,28 +539,53 @@ class DemoAxisStreamProvider:
             )
             for i in range(7)
         ]
-        steps = [
-            ForecastStep(
-                time_utc=now + timedelta(hours=h),
-                time_local=(now + timedelta(hours=h + 7)).strftime("%Y-%m-%dT%H:00"),
-                interval_hours=1,
-                is_night=((now.hour + 7 + h) % 24 >= 18 or (now.hour + 7 + h) % 24 < 6),
-                temperature=round(31.5 - (h % 6) * 0.7, 1),
-                feels_like=round(36.0 - (h % 6) * 0.6, 1),
-                humidity=round(59.0 + (h % 6) * 2.5, 1),
-                pressure=1010.0,
-                wind_speed=5.0 + (h % 4),
-                wind_gust=9.0 + (h % 5),
-                wind_direction=327.0,
-                uv_index=2.6 if h == 0 else 0.5,
-                cloud_cover=16.0 + (h % 5) * 8.0,
+
+        def _make_step(h_offset: int, interval_hours: int) -> ForecastStep:
+            t_utc = now + timedelta(hours=h_offset)
+            local_hour = (t_utc.hour + 7) % 24
+            is_night = local_hour >= 18 or local_hour < 6
+            diurnal = math.sin((local_hour - 8) * math.pi / 12.0)
+            temp = round(28.0 + 4.5 * diurnal + (h_offset % 5) * 0.1, 1)
+            rh = round(max(45.0, min(98.0, 74.0 - 20.0 * diurnal)), 1)
+            rain_1h = (0.3 if (h_offset % 7 in (3, 4)) else 0.0) if interval_hours == 1 else None
+            rain_6h = round(0.0 if (h_offset % 18 == 0) else (0.5 + (h_offset % 12) * 1.4), 1)
+            if interval_hours == 1:
+                if (rain_1h or 0.0) > 0:
+                    sym = "lightrainshowers_night" if is_night else "lightrainshowers_day"
+                else:
+                    sym = "fair_night" if is_night else ("clearsky_day" if 10 <= local_hour <= 15 else "partlycloudy_day")
+            else:
+                if rain_6h >= 8.0:
+                    sym = "heavyrain"
+                elif rain_6h > 0:
+                    sym = "rainshowers_night" if is_night else "rainshowers_day"
+                else:
+                    sym = "fair_night" if is_night else "clearsky_day"
+            return ForecastStep(
+                time_utc=t_utc,
+                time_local=(t_utc + timedelta(hours=7)).strftime("%Y-%m-%dT%H:00"),
+                interval_hours=interval_hours,
+                is_night=is_night,
+                temperature=temp,
+                feels_like=round(temp + 3.2, 1),
+                humidity=rh,
+                pressure=round(1010.0 - 1.5 * diurnal, 1),
+                wind_speed=round(5.0 + abs(diurnal) * 5.5, 1),
+                wind_gust=round(9.0 + abs(diurnal) * 7.0, 1),
+                wind_direction=float((45 + (h_offset // 6) * 20) % 360),
+                uv_index=0.0 if is_night else round(max(0.5, 8.5 * max(0.0, diurnal)), 1),
+                cloud_cover=round(20.0 + ((h_offset * 11) % 65), 1),
                 fog=0.0,
-                precipitation_1h=0.0 if h < 3 else 0.3,
-                precipitation_6h=0.3,
-                symbol="fair_day" if h < 3 else "lightrainshowers_day",
+                precipitation_1h=rain_1h,
+                precipitation_6h=rain_6h,
+                symbol=sym,
             )
-            for h in range(12)
-        ]
+
+        base_6h_hour = ((now.hour + 48 + 5) // 6) * 6
+        first_6h_offset = base_6h_hour - now.hour
+        if first_6h_offset < 48:
+            first_6h_offset += 6
+        steps = [_make_step(h, 1) for h in range(48)] + [_make_step(first_6h_offset + i * 6, 6) for i in range(20)]
         met = WeatherForecastReport(
             provider="MET Norway",
             status="CONNECTED",

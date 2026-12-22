@@ -2,13 +2,17 @@ package api
 
 import (
 	"context"
+	"encoding/json"
 	"io"
 	"io/fs"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/tanbaocorp/axisstream-erp/internal/domain"
 	"github.com/tanbaocorp/axisstream-erp/internal/logger"
 	"github.com/tanbaocorp/axisstream-erp/internal/realtime"
 	"github.com/tanbaocorp/axisstream-erp/internal/repository"
@@ -395,5 +399,180 @@ func TestGUT080_CleanSemanticUILabelsAnd5_6_5Pagination(t *testing.T) {
 				t.Fatalf("%s missing required CSS token %q", tc.file, tok)
 			}
 		}
+	}
+}
+
+func TestGUT102_ForecastAccuracyAndWeatherIcons(t *testing.T) {
+	store, _ := repository.NewStore("")
+	hub := realtime.NewHub(16)
+	log := logger.NewJSONLogger(io.Discard, "INFO")
+	svc := service.NewERPService(store, &apiTestBridge{}, hub, log)
+	if err := svc.SyncOnce(context.Background(), "gut102-init"); err != nil {
+		t.Fatal(err)
+	}
+	projects := store.GetProjects()
+	if len(projects) == 0 {
+		t.Fatal("expected at least 1 project")
+	}
+	pid := projects[0].ID
+
+	// 1. Store.SaveForecast preserves upstream CurrentStepIndex timestamp across merges.
+	fVal := func(v float64) *float64 { return &v }
+	t0 := time.Now().UTC().Truncate(time.Hour).Add(-2 * time.Hour)
+	t1 := t0.Add(time.Hour)
+	t2 := t0.Add(2 * time.Hour)
+	t3 := t0.Add(3 * time.Hour)
+	t4 := t0.Add(9 * time.Hour)
+	store.SaveForecast(pid, &domain.ProjectForecastBundle{
+		ProjectID: pid,
+		MetNorway: domain.WeatherForecastReport{
+			Provider:         "MET Norway",
+			Status:           "CONNECTED",
+			CurrentStepIndex: 0,
+			Steps: []domain.ForecastStep{
+				{TimeUTC: t0, Temperature: fVal(27.0), Symbol: "partlycloudy_day"},
+				{TimeUTC: t1, Temperature: fVal(28.0), Symbol: "cloudy"},
+				{TimeUTC: t4.Add(-time.Hour), Temperature: fVal(33.0), IntervalHours: 6, Precipitation6h: fVal(5.0), Symbol: "cloudy"},
+			},
+		},
+	})
+	store.SaveForecast(pid, &domain.ProjectForecastBundle{
+		ProjectID: pid,
+		MetNorway: domain.WeatherForecastReport{
+			Provider:         "MET Norway",
+			Status:           "CONNECTED",
+			CurrentStepIndex: 1, // points to t2, NOT t3
+			Steps: []domain.ForecastStep{
+				{TimeUTC: t1, Temperature: fVal(28.5), IntervalHours: 1, Symbol: "lightrainshowers_day"},
+				{TimeUTC: t2, Temperature: fVal(29.0), IntervalHours: 1, Precipitation6h: fVal(4.5), WindSpeed: fVal(12.3), Symbol: "fair_day"},
+				{TimeUTC: t3, Temperature: fVal(30.0), IntervalHours: 1, Precipitation1h: fVal(1.2), WindSpeed: fVal(9.4), Symbol: "rainshowers_night"},
+				{TimeUTC: t4, Temperature: fVal(34.0), IntervalHours: 6, Precipitation6h: fVal(17.8), WindSpeed: fVal(7.0), Symbol: "rainshowers_day"},
+			},
+		},
+	})
+	saved := store.GetForecast(pid)
+	if saved == nil || len(saved.MetNorway.Steps) != 5 {
+		t.Fatalf("expected 5 merged steps, got %+v", saved)
+	}
+	cur := saved.MetNorway.Steps[saved.MetNorway.CurrentStepIndex]
+	if !cur.TimeUTC.Equal(t2) {
+		t.Fatalf("expected CurrentStepIndex to preserve upstream t2=%v, got %v (idx=%d)", t2, cur.TimeUTC, saved.MetNorway.CurrentStepIndex)
+	}
+
+	// 2. GetForecastModule does NOT fall back to precipitation_6h for precipitation_1h and populates sym/r1/ws on chart.points.
+	h := NewHandler(svc, store, hub, log)
+	if err := h.auth.RegisterUser("gut102@tanbaocorp.vn", "GUT102 Admin", "ADMIN", "AdminPass!2026"); err != nil {
+		t.Fatal(err)
+	}
+	router := NewRouterWithOptions(h, log, RouterSecurityOptions{
+		RateLimitRPM:  300,
+		RequireAPIKey: true,
+		APIKey:        "gut102-test-key",
+	})
+	loginReq := httptest.NewRequest(http.MethodPost, "/api/auth/login", strings.NewReader(`{"email":"gut102@tanbaocorp.vn","password":"AdminPass!2026"}`))
+	loginReq.Header.Set("Content-Type", "application/json")
+	loginRec := httptest.NewRecorder()
+	router.ServeHTTP(loginRec, loginReq)
+	if loginRec.Code != http.StatusOK || len(loginRec.Result().Cookies()) == 0 {
+		t.Fatalf("login failed: %d %s", loginRec.Code, loginRec.Body.String())
+	}
+	cookie := loginRec.Result().Cookies()[0]
+
+	catReq := httptest.NewRequest(http.MethodGet, "/api/tbsgagtech/v1/modules/catalog?project_id="+url.QueryEscape(pid), nil)
+	catReq.AddCookie(cookie)
+	catRec := httptest.NewRecorder()
+	router.ServeHTTP(catRec, catReq)
+	var cat struct {
+		Forecasts []struct {
+			Token string `json:"token"`
+		} `json:"forecasts"`
+	}
+	if err := json.Unmarshal(catRec.Body.Bytes(), &cat); err != nil || len(cat.Forecasts) == 0 {
+		t.Fatalf("catalog failed: %d %s", catRec.Code, catRec.Body.String())
+	}
+	fcTok := url.PathEscape(cat.Forecasts[0].Token)
+
+	rainRec := httptest.NewRecorder()
+	router.ServeHTTP(rainRec, httptest.NewRequest(http.MethodGet, "/api/tbsgagtech/v1/modules/forecast/"+fcTok+"?metric=precipitation_1h&sort_by=time&sort_dir=asc", nil))
+	var rainOut struct {
+		Table struct {
+			Rows []struct {
+				TimeUTC       string   `json:"time_utc"`
+				IntervalHours int      `json:"interval_hours"`
+				Value         *float64 `json:"value"`
+			} `json:"rows"`
+		} `json:"table"`
+		Chart struct {
+			Points []struct {
+				T   string   `json:"t"`
+				V   float64  `json:"v"`
+				IH  int      `json:"ih"`
+				Sym string   `json:"sym"`
+				R1  *float64 `json:"r1"`
+				R6  *float64 `json:"r6"`
+				WS  *float64 `json:"ws"`
+			} `json:"points"`
+		} `json:"chart"`
+	}
+	if err := json.Unmarshal(rainRec.Body.Bytes(), &rainOut); err != nil {
+		t.Fatalf("unmarshal precipitation_1h failed: %v", err)
+	}
+	foundT2, foundT4 := false, false
+	for _, r := range rainOut.Table.Rows {
+		if r.TimeUTC == t2.Format(time.RFC3339) {
+			foundT2 = true
+			if r.Value != nil {
+				t.Fatalf("expected nil precipitation_1h for 1h step t2 (only precipitation_6h set), got %v", *r.Value)
+			}
+		}
+		if r.TimeUTC == t4.Format(time.RFC3339) {
+			foundT4 = true
+			if r.IntervalHours != 6 || r.Value == nil || *r.Value != 17.8 {
+				t.Fatalf("expected 6h step t4 with value=17.8 and interval_hours=6, got %+v", r)
+			}
+		}
+	}
+	if !foundT2 || !foundT4 {
+		t.Fatalf("expected t2 and t4 rows in forecast table: %+v", rainOut.Table.Rows)
+	}
+	if len(rainOut.Chart.Points) != 2 ||
+		rainOut.Chart.Points[0].Sym != "rainshowers_night" || rainOut.Chart.Points[0].R1 == nil || rainOut.Chart.Points[0].WS == nil ||
+		rainOut.Chart.Points[1].IH != 6 || rainOut.Chart.Points[1].R6 == nil || *rainOut.Chart.Points[1].R6 != 17.8 {
+		t.Fatalf("expected 2 chart points (t3, t4) with sym/r1/r6/ih/ws populated, got %+v", rainOut.Chart.Points)
+	}
+
+	// 3. Static JS contracts for weather icons & forecast slicing.
+	iconsRaw, err := readStaticOrBundled("static/js/icons.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	iconsJS := string(iconsRaw)
+	idxLight := strings.Index(iconsJS, `s.includes("lightrainshowers")`)
+	idxShowers := strings.Index(iconsJS, `s.includes("rainshowers")`)
+	if idxLight < 0 || idxShowers < 0 || idxLight >= idxShowers {
+		t.Fatalf("icons.js must check lightrainshowers before rainshowers (light=%d, showers=%d)", idxLight, idxShowers)
+	}
+	if strings.Contains(iconsJS, `"Ổn định"`) {
+		t.Fatal(`icons.js must not map empty weather symbol to "Ổn định"`)
+	}
+
+	mvRaw, err := readStaticOrBundled("static/js/module-view.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	mvJS := string(mvRaw)
+	if !strings.Contains(mvJS, "cur[state.metric]") {
+		t.Fatal("module-view.js must read cur[state.metric] for nowV")
+	}
+	if strings.Count(mvJS, "window.ERPIcons?.refresh();") < 2 {
+		t.Fatal("module-view.js must call window.ERPIcons?.refresh() in both renderDeviceView and renderForecastView")
+	}
+
+	appRaw, err := readStaticOrBundled("static/js/app.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(appRaw), "steps.slice(curIdx, curIdx + 24)") {
+		t.Fatal("app.js must slice upcoming forecast steps starting from current_step_index")
 	}
 }

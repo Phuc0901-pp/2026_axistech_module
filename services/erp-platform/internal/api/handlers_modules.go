@@ -468,7 +468,10 @@ func (h *Handler) GetForecastModule(w http.ResponseWriter, r *http.Request) {
 			if st.Precipitation1h != nil {
 				return st.Precipitation1h
 			}
-			return st.Precipitation6h
+			if st.IntervalHours >= 6 {
+				return st.Precipitation6h
+			}
+			return nil
 		case "humidity":
 			unit = "%"
 			return st.Humidity
@@ -493,33 +496,50 @@ func (h *Handler) GetForecastModule(w http.ResponseWriter, r *http.Request) {
 
 	steps := bundle.MetNorway.Steps
 	type forecastRow struct {
-		TimeUTC  string   `json:"time_utc"`
-		TimeLoc  string   `json:"time_local"`
-		Symbol   string   `json:"symbol"`
-		Value    *float64 `json:"value"`
-		Unit     string   `json:"unit"`
-		Rain1h   *float64 `json:"precipitation_1h,omitempty"`
-		WindKmh  *float64 `json:"wind_speed,omitempty"`
+		TimeUTC       string   `json:"time_utc"`
+		TimeLoc       string   `json:"time_local"`
+		IntervalHours int      `json:"interval_hours,omitempty"`
+		Symbol        string   `json:"symbol"`
+		Value         *float64 `json:"value"`
+		Unit          string   `json:"unit"`
+		Rain1h        *float64 `json:"precipitation_1h,omitempty"`
+		Rain6h        *float64 `json:"precipitation_6h,omitempty"`
+		WindKmh       *float64 `json:"wind_speed,omitempty"`
 	}
 	type seriesPoint struct {
-		TimeUTC string  `json:"t"`
-		Value   float64 `json:"v"`
+		TimeUTC       string   `json:"t"`
+		Value         float64  `json:"v"`
+		IntervalHours int      `json:"ih,omitempty"`
+		Symbol        string   `json:"sym,omitempty"`
+		Rain1h        *float64 `json:"r1,omitempty"`
+		Rain6h        *float64 `json:"r6,omitempty"`
+		WindKmh       *float64 `json:"ws,omitempty"`
 	}
 	allRows := make([]forecastRow, 0, len(steps))
 	pts := make([]seriesPoint, 0, len(steps))
 	for _, st := range steps {
 		v := pickVal(st)
 		allRows = append(allRows, forecastRow{
-			TimeUTC: st.TimeUTC.UTC().Format(time.RFC3339),
-			TimeLoc: st.TimeLocal,
-			Symbol:  st.Symbol,
-			Value:   v,
-			Unit:    unit,
-			Rain1h:  st.Precipitation1h,
-			WindKmh: st.WindSpeed,
+			TimeUTC:       st.TimeUTC.UTC().Format(time.RFC3339),
+			TimeLoc:       st.TimeLocal,
+			IntervalHours: st.IntervalHours,
+			Symbol:        st.Symbol,
+			Value:         v,
+			Unit:          unit,
+			Rain1h:        st.Precipitation1h,
+			Rain6h:        st.Precipitation6h,
+			WindKmh:       st.WindSpeed,
 		})
 		if v != nil {
-			pts = append(pts, seriesPoint{TimeUTC: st.TimeUTC.UTC().Format(time.RFC3339), Value: *v})
+			pts = append(pts, seriesPoint{
+				TimeUTC:       st.TimeUTC.UTC().Format(time.RFC3339),
+				Value:         *v,
+				IntervalHours: st.IntervalHours,
+				Symbol:        st.Symbol,
+				Rain1h:        st.Precipitation1h,
+				Rain6h:        st.Precipitation6h,
+				WindKmh:       st.WindSpeed,
+			})
 		}
 	}
 
@@ -559,6 +579,15 @@ func (h *Handler) GetForecastModule(w http.ResponseWriter, r *http.Request) {
 			}
 			return 1, true
 		}
+		rainVal := func(row forecastRow) *float64 {
+			if row.Rain1h != nil {
+				return row.Rain1h
+			}
+			if row.IntervalHours >= 6 {
+				return row.Rain6h
+			}
+			return nil
+		}
 		sort.Slice(allRows, func(i, j int) bool {
 			a, b := allRows[i], allRows[j]
 			switch fcSortBy {
@@ -567,7 +596,7 @@ func (h *Handler) GetForecastModule(w http.ResponseWriter, r *http.Request) {
 					return c < 0
 				}
 			case "rain":
-				if c, ok := cmpOptFloat(a.Rain1h, b.Rain1h); ok {
+				if c, ok := cmpOptFloat(rainVal(a), rainVal(b)); ok {
 					return c < 0
 				}
 			case "wind":

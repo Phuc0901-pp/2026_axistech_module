@@ -450,18 +450,39 @@ func (s *Store) SaveForecast(projectID string, bundle *domain.ProjectForecastBun
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if prev := s.forecasts[projectID]; prev != nil && len(prev.MetNorway.Steps) > 0 {
+		var targetUTC time.Time
+		var firstFresh time.Time
+		if len(bundle.MetNorway.Steps) > 0 {
+			idx := bundle.MetNorway.CurrentStepIndex
+			if idx >= 0 && idx < len(bundle.MetNorway.Steps) && !bundle.MetNorway.Steps[idx].TimeUTC.IsZero() {
+				targetUTC = bundle.MetNorway.Steps[idx].TimeUTC.UTC().Truncate(time.Hour)
+			}
+			for _, st := range bundle.MetNorway.Steps {
+				if st.TimeUTC.IsZero() {
+					continue
+				}
+				h := st.TimeUTC.UTC().Truncate(time.Hour)
+				if firstFresh.IsZero() || h.Before(firstFresh) {
+					firstFresh = h
+				}
+			}
+		}
 		merged := make(map[string]domain.ForecastStep, len(prev.MetNorway.Steps)+len(bundle.MetNorway.Steps))
 		for _, st := range prev.MetNorway.Steps {
 			if st.TimeUTC.IsZero() {
 				continue
 			}
-			merged[st.TimeUTC.UTC().Truncate(time.Minute).Format(time.RFC3339)] = st
+			h := st.TimeUTC.UTC().Truncate(time.Hour)
+			if !firstFresh.IsZero() && !h.Before(firstFresh) {
+				continue
+			}
+			merged[h.Format(time.RFC3339)] = st
 		}
 		for _, st := range bundle.MetNorway.Steps {
 			if st.TimeUTC.IsZero() {
 				continue
 			}
-			merged[st.TimeUTC.UTC().Truncate(time.Minute).Format(time.RFC3339)] = st
+			merged[st.TimeUTC.UTC().Truncate(time.Hour).Format(time.RFC3339)] = st
 		}
 		steps := make([]domain.ForecastStep, 0, len(merged))
 		for _, st := range merged {
@@ -474,18 +495,27 @@ func (s *Store) SaveForecast(projectID string, bundle *domain.ProjectForecastBun
 		if len(steps) > maxForecastSteps {
 			steps = steps[len(steps)-maxForecastSteps:]
 		}
-		now := time.Now().UTC()
-		bestIdx := 0
-		var bestDiff time.Duration = -1
-		for i, st := range steps {
-			d := st.TimeUTC.Sub(now)
-			if d < 0 {
-				d = -d
+		bestIdx := -1
+		if !targetUTC.IsZero() {
+			for i, st := range steps {
+				if st.TimeUTC.UTC().Truncate(time.Hour).Equal(targetUTC) {
+					bestIdx = i
+					break
+				}
 			}
-			if bestDiff < 0 || d < bestDiff {
-				bestDiff = d
-				bestIdx = i
+		}
+		if bestIdx < 0 {
+			nowHour := time.Now().UTC().Truncate(time.Hour)
+			for i, st := range steps {
+				if !st.TimeUTC.After(nowHour) {
+					bestIdx = i
+				} else {
+					break
+				}
 			}
+		}
+		if bestIdx < 0 {
+			bestIdx = 0
 		}
 		copied := *bundle
 		copied.MetNorway.Steps = steps

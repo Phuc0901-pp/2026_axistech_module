@@ -319,7 +319,7 @@
       }
       if ($("apiModuleChartBadge")) $("apiModuleChartBadge").textContent = `${curV} ${fm.unit}`;
 
-      const fcGetter = (pt) => ({ value: pt.v, rain: pt.step?.precipitation_1h, wind: pt.step?.wind_speed, weather: pt.step?.symbol })[state.apiModuleSortKey] ?? (pt.ts || pt.t);
+      const fcGetter = (pt) => ({ value: pt.v, rain: pt.step?.precipitation_1h ?? ((pt.step?.interval_hours || 1) >= 6 ? pt.step?.precipitation_6h : null), wind: pt.step?.wind_speed, weather: pt.step?.symbol })[state.apiModuleSortKey] ?? (pt.ts || pt.t);
       const sortedFcPoints = window.ERPTableSort ? window.ERPTableSort.sortList(fcPoints, fcGetter, state.apiModuleSortDir) : sortNewestFirst(fcPoints, (pt) => pt.ts || pt.t);
       const safePage = renderTablePagination(
         $("apiModulePagination"),
@@ -350,10 +350,14 @@
       });
       $("apiModuleTableBody").innerHTML = pageRows.map((pt) => {
         const st = pt.step;
-        const rainStr = st.precipitation_1h != null ? `${Number(st.precipitation_1h).toFixed(1)} mm` : "-";
+        const is6h = (st.interval_hours || 1) >= 6;
+        const badge6h = is6h ? `<span class="badge badge-ok" style="margin-left:6px;font-size:0.68rem;padding:1px 6px;">6h</span>` : "";
+        const rainStr = st.precipitation_1h != null
+          ? `${Number(st.precipitation_1h).toFixed(1)} mm`
+          : (is6h && st.precipitation_6h != null ? `${Number(st.precipitation_6h).toFixed(1)} mm (6h)` : "-");
         const windStr = st.wind_speed != null ? `${Number(st.wind_speed).toFixed(1)} km/h` : "-";
         return `<tr data-row-key="${escapeHtml(pt.ts || pt.t || "")}">
-          <td data-label="Thời gian (UTC+7)" class="tabular-nums">${escapeHtml(formatTableDateTime(pt.ts || pt.t, pt.t || "-"))}</td>
+          <td data-label="Thời gian (UTC+7)" class="tabular-nums">${escapeHtml(formatTableDateTime(pt.ts || pt.t, pt.t || "-"))}${badge6h}</td>
           <td data-label="Thời tiết">${window.ERPIcons.weatherSymbolBadgeHtml(st.symbol)}</td>
           <td data-label="${escapeHtml(fm.title)}"><strong>${pt.v.toFixed(1)}</strong></td>
           <td data-label="Đơn vị">${escapeHtml(fm.unit)}</td>

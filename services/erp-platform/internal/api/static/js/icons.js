@@ -53,6 +53,16 @@ window.ERPIcons = (() => {
 
   function getWeatherSymbolMeta(symbol = "") {
     const raw = String(symbol || "").trim();
+    if (!raw) {
+      return {
+        icon: "",
+        label: "-",
+        color: "#64748b",
+        bg: "transparent",
+        border: "transparent",
+        empty: true,
+      };
+    }
     const s = raw.toLowerCase();
     const isNight = s.includes("_night") || s.endsWith("night");
 
@@ -63,6 +73,15 @@ window.ERPIcons = (() => {
         color: "#c084fc",
         bg: "rgba(192, 132, 252, 0.16)",
         border: "rgba(192, 132, 252, 0.42)",
+      };
+    }
+    if (s.includes("lightrainshowers")) {
+      return {
+        icon: isNight ? "cloud-moon-rain" : "cloud-sun-rain",
+        label: "Mưa rào nhẹ",
+        color: "#38bdf8",
+        bg: "rgba(56, 189, 248, 0.16)",
+        border: "rgba(56, 189, 248, 0.40)",
       };
     }
     if (s.includes("heavyrain")) {
@@ -76,7 +95,7 @@ window.ERPIcons = (() => {
     }
     if (s.includes("rainshowers")) {
       return {
-        icon: "cloud-rain-wind",
+        icon: isNight ? "cloud-moon-rain" : "cloud-sun-rain",
         label: "Mưa rào",
         color: "#0ea5e9",
         bg: "rgba(14, 165, 233, 0.16)",
@@ -119,41 +138,56 @@ window.ERPIcons = (() => {
         border: "rgba(148, 163, 184, 0.40)",
       };
     }
-    if (isNight && (s.includes("clear") || s.includes("fair"))) {
-      return {
-        icon: "moon-star",
-        label: "Đêm quang",
-        color: "#818cf8",
-        bg: "rgba(129, 140, 248, 0.16)",
-        border: "rgba(129, 140, 248, 0.40)",
-      };
+    if (s.includes("clear")) {
+      return isNight
+        ? {
+            icon: "moon-star",
+            label: "Đêm quang",
+            color: "#818cf8",
+            bg: "rgba(129, 140, 248, 0.16)",
+            border: "rgba(129, 140, 248, 0.40)",
+          }
+        : {
+            icon: "sun",
+            label: "Trời quang",
+            color: "#f59e0b",
+            bg: "rgba(245, 158, 11, 0.16)",
+            border: "rgba(245, 158, 11, 0.42)",
+          };
     }
-    if (isNight && s.includes("partly")) {
-      return {
-        icon: "cloud-moon",
-        label: "Đêm ít mây",
-        color: "#a78bfa",
-        bg: "rgba(167, 139, 250, 0.16)",
-        border: "rgba(167, 139, 250, 0.40)",
-      };
-    }
-    if (s.includes("clear") || s.includes("fair") || s.includes("sun")) {
-      return {
-        icon: "sun",
-        label: "Quang mây",
-        color: "#f59e0b",
-        bg: "rgba(245, 158, 11, 0.16)",
-        border: "rgba(245, 158, 11, 0.42)",
-      };
+    if (s.includes("fair")) {
+      return isNight
+        ? {
+            icon: "cloud-moon",
+            label: "Đêm ít mây",
+            color: "#a78bfa",
+            bg: "rgba(167, 139, 250, 0.16)",
+            border: "rgba(167, 139, 250, 0.40)",
+          }
+        : {
+            icon: "cloud-sun",
+            label: "Ít mây",
+            color: "#fbbf24",
+            bg: "rgba(251, 191, 36, 0.16)",
+            border: "rgba(251, 191, 36, 0.40)",
+          };
     }
     if (s.includes("partly")) {
-      return {
-        icon: "cloud-sun",
-        label: "Ít mây",
-        color: "#fbbf24",
-        bg: "rgba(251, 191, 36, 0.16)",
-        border: "rgba(251, 191, 36, 0.40)",
-      };
+      return isNight
+        ? {
+            icon: "cloud-moon",
+            label: "Đêm có mây",
+            color: "#a78bfa",
+            bg: "rgba(167, 139, 250, 0.16)",
+            border: "rgba(167, 139, 250, 0.40)",
+          }
+        : {
+            icon: "cloud-sun",
+            label: "Có mây",
+            color: "#fbbf24",
+            bg: "rgba(251, 191, 36, 0.16)",
+            border: "rgba(251, 191, 36, 0.40)",
+          };
     }
     if (s.includes("cloud")) {
       return {
@@ -166,7 +200,7 @@ window.ERPIcons = (() => {
     }
     return {
       icon: "cloud-sun",
-      label: raw || "Ổn định",
+      label: raw,
       color: "#38bdf8",
       bg: "rgba(56, 189, 248, 0.14)",
       border: "rgba(56, 189, 248, 0.36)",
@@ -181,6 +215,7 @@ window.ERPIcons = (() => {
 
   function weatherSymbolHtml(symbol = "", size = 24) {
     const meta = getWeatherSymbolMeta(symbol);
+    if (meta.empty) return `<span class="muted">-</span>`;
     const pad = Math.max(6, Math.round(size * 0.34));
     return `<span class="weather-sym-chip" title="${meta.label}" style="color:${meta.color};background:${meta.bg};border-color:${meta.border};padding:${pad}px;">
       ${iconHtml(meta.icon, size)}
@@ -189,6 +224,7 @@ window.ERPIcons = (() => {
 
   function weatherSymbolBadgeHtml(symbol = "") {
     const meta = getWeatherSymbolMeta(symbol);
+    if (meta.empty) return `<span class="muted">-</span>`;
     return `<span class="weather-sym-badge" title="${meta.label}" style="color:${meta.color};background:${meta.bg};border-color:${meta.border};">
       ${iconHtml(meta.icon, 14)}
       <span>${meta.label}</span>
