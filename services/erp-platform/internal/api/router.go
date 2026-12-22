@@ -18,10 +18,75 @@ import (
 //go:embed static
 var staticFiles embed.FS
 
+type bundledAsset struct {
+	contentType string
+	data        []byte
+}
+
 var (
 	staticBuildVersion = computeStaticBuildVersion()
 	localAssetURLRe    = regexp.MustCompile(`(href|src)="(\/(?:css|js)\/[^"?#]+)"`)
+	htmlIncludeRe      = regexp.MustCompile(`<!--\s*@include\s+(static/partials/[a-zA-Z0-9._-]+\.html)\s*-->`)
+	bundledAssets      = loadBundledAssets()
 )
+
+func loadBundledAssets() map[string]bundledAsset {
+	specs := []struct {
+		route       string
+		dir         string
+		glob        string
+		contentType string
+	}{
+		{"/js/app.js", "static/js/app", ".js", "application/javascript; charset=utf-8"},
+		{"/js/charts.js", "static/js/charts", ".js", "application/javascript; charset=utf-8"},
+		{"/js/module-view.js", "static/js/module-view", ".js", "application/javascript; charset=utf-8"},
+		{"/css/app.css", "static/css/app", ".css", "text/css; charset=utf-8"},
+	}
+	out := make(map[string]bundledAsset, len(specs))
+	for _, sp := range specs {
+		entries, err := fs.ReadDir(staticFiles, sp.dir)
+		if err != nil {
+			continue
+		}
+		var names []string
+		for _, e := range entries {
+			if !e.IsDir() && strings.HasSuffix(e.Name(), sp.glob) {
+				names = append(names, e.Name())
+			}
+		}
+		sort.Strings(names)
+		if len(names) == 0 {
+			continue
+		}
+		var buf bytes.Buffer
+		for i, name := range names {
+			raw, err := fs.ReadFile(staticFiles, sp.dir+"/"+name)
+			if err != nil {
+				continue
+			}
+			if i > 0 {
+				buf.WriteByte('\n')
+			}
+			buf.Write(raw)
+		}
+		out[sp.route] = bundledAsset{contentType: sp.contentType, data: buf.Bytes()}
+	}
+	return out
+}
+
+func resolveHTMLIncludes(raw []byte) []byte {
+	return htmlIncludeRe.ReplaceAllFunc(raw, func(match []byte) []byte {
+		sub := htmlIncludeRe.FindSubmatch(match)
+		if len(sub) < 2 {
+			return match
+		}
+		part, err := fs.ReadFile(staticFiles, string(sub[1]))
+		if err != nil {
+			return match
+		}
+		return part
+	})
+}
 
 func computeStaticBuildVersion() string {
 	var files []string
@@ -69,7 +134,7 @@ func serveVersionedHTML(filePath string) http.HandlerFunc {
 		w.Header().Set("Expires", "0")
 		w.Header().Set("X-App-Version", staticBuildVersion)
 		w.WriteHeader(http.StatusOK)
-		_, _ = w.Write(injectAssetVersion(raw, staticBuildVersion))
+		_, _ = w.Write(injectAssetVersion(resolveHTMLIncludes(raw), staticBuildVersion))
 	}
 }
 
@@ -250,6 +315,12 @@ func NewRouterWithOptions(h *Handler, log *slog.Logger, opts RouterSecurityOptio
 					w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
 				} else {
 					w.Header().Set("Cache-Control", "no-cache, must-revalidate")
+				}
+				if b, ok := bundledAssets[r.URL.Path]; ok {
+					w.Header().Set("Content-Type", b.contentType)
+					w.WriteHeader(http.StatusOK)
+					_, _ = w.Write(b.data)
+					return
 				}
 			}
 			fileServer.ServeHTTP(w, r)

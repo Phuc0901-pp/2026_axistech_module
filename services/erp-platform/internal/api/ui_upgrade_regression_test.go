@@ -45,6 +45,21 @@ func setupAuthenticatedTestRouter(t *testing.T) (http.Handler, *http.Cookie) {
 	return router, cookies[0]
 }
 
+func readStaticOrBundled(path string) ([]byte, error) {
+	route := "/" + strings.TrimPrefix(path, "static/")
+	if b, ok := bundledAssets[route]; ok {
+		return b.data, nil
+	}
+	raw, err := fs.ReadFile(staticFiles, path)
+	if err != nil {
+		return nil, err
+	}
+	if strings.HasSuffix(path, ".html") {
+		return resolveHTMLIncludes(raw), nil
+	}
+	return raw, nil
+}
+
 func TestGUT077_StaticAssetCacheBustingAndBackwardsCompat(t *testing.T) {
 	router, sessionCookie := setupAuthenticatedTestRouter(t)
 
@@ -141,7 +156,7 @@ func TestGUT077_StaticAssetCacheBustingAndBackwardsCompat(t *testing.T) {
 	}
 
 	// 2. static/js/app.js backwards compatibility, module wiring, and zero inline onclick=.
-	appRaw, err := fs.ReadFile(staticFiles, "static/js/app.js")
+	appRaw, err := readStaticOrBundled("static/js/app.js")
 	if err != nil {
 		t.Fatalf("read static/js/app.js: %v", err)
 	}
@@ -163,7 +178,7 @@ func TestGUT077_StaticAssetCacheBustingAndBackwardsCompat(t *testing.T) {
 	}
 
 	// 3. static/js/module-view.js backwards compatibility, module wiring, ts: timestamps, and zero inline onclick=.
-	mvRaw, err := fs.ReadFile(staticFiles, "static/js/module-view.js")
+	mvRaw, err := readStaticOrBundled("static/js/module-view.js")
 	if err != nil {
 		t.Fatalf("read static/js/module-view.js: %v", err)
 	}
@@ -280,7 +295,7 @@ func TestGUT080_CleanSemanticUILabelsAnd5_6_5Pagination(t *testing.T) {
 	}
 
 	// 2. static/index.html contains sidebar tab pager markup and IDs.
-	indexRaw, err := fs.ReadFile(staticFiles, "static/index.html")
+	indexRaw, err := readStaticOrBundled("static/index.html")
 	if err != nil {
 		t.Fatalf("read static/index.html: %v", err)
 	}
@@ -339,7 +354,7 @@ func TestGUT080_CleanSemanticUILabelsAnd5_6_5Pagination(t *testing.T) {
 		},
 	}
 	for _, tc := range jsTokenChecks {
-		raw, err := fs.ReadFile(staticFiles, tc.file)
+		raw, err := readStaticOrBundled(tc.file)
 		if err != nil {
 			t.Fatalf("read %s: %v", tc.file, err)
 		}
@@ -370,7 +385,7 @@ func TestGUT080_CleanSemanticUILabelsAnd5_6_5Pagination(t *testing.T) {
 		},
 	}
 	for _, tc := range cssChecks {
-		raw, err := fs.ReadFile(staticFiles, tc.file)
+		raw, err := readStaticOrBundled(tc.file)
 		if err != nil {
 			t.Fatalf("read %s: %v", tc.file, err)
 		}

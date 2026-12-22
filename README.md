@@ -3,6 +3,7 @@
 Nền tảng ERP vận hành nông nghiệp & giám sát cảm biến thời gian thực **AxisTech (`AxisStream HQ`)**, được kiến trúc và kiểm thử theo chuẩn **ISO/IEC 42010 · ISO/IEC 27001 · ISO/IEC 25010 · ISO/IEC 25012 · ISO/IEC 29119 · OWASP ASVS · WCAG 2.2 AA** và giao diện điều hành **ISA-101 / ISO 9241**.
 
 > **Bộ não kỹ thuật hợp nhất (Unified Brain)**: xem [BRAIN.md](BRAIN.md) để tra cứu kiến trúc, cơ chế mã hóa, hợp đồng API, Phase 2 Governance, Lucian Strict-CSP UI và sổ tay vận hành.
+> **Ma trận bảo trì & quy tắc `<= 800 dòng/file`**: xem [README_MAINTENANCE_MATRIX.md](README_MAINTENANCE_MATRIX.md) để theo dõi toàn bộ module đã tách (`0` file `> 800` dòng), ánh xạ chức năng → code → DB migration (`001`–`009`) → **`191` unit tests**.
 
 ---
 
@@ -49,16 +50,16 @@ docker compose -f docker-compose.synology.yml --env-file .env.prod up -d --no-de
 
 ---
 
-## Kiểm thử tự động (164 Tests · ISO 29119 Traceable)
+## Kiểm thử tự động (191 Tests · ISO 29119 Traceable)
 
-Xem thống kê chi tiết từng test tại [docs/unit_tests_detailed_summary.md](docs/unit_tests_detailed_summary.md) và [docs/traceability_matrix_29119.md](docs/traceability_matrix_29119.md).
+Xem ma trận bảo trì & quy tắc `<= 800 dòng/file` tại [README_MAINTENANCE_MATRIX.md](README_MAINTENANCE_MATRIX.md), thống kê chi tiết tại [docs/unit_tests_detailed_summary.md](docs/unit_tests_detailed_summary.md) và [docs/traceability_matrix_29119.md](docs/traceability_matrix_29119.md).
 
 ```powershell
-# Python Bridge (75 tests across 11 files: UT-001..UT-075)
+# Python Bridge (78 tests across 11 files: UT-001..UT-078)
 cd d:\Project\2026_SATO\axisstream_erp_platform\services\axisstream-bridge
 .\.venv\Scripts\python.exe -m pytest -q
 
-# Golang ISO ERP (89 tests across 8 packages: G-UT-001..G-UT-077, Phase2-*, DeviceModuleHours)
+# Golang ISO ERP (113 tests across 8 packages: G-UT-001..G-UT-099, Phase2-*, DeviceModuleHours)
 cd d:\Project\2026_SATO\axisstream_erp_platform\services\erp-platform
 $env:GOCACHE="$PWD\.gocache"; $env:GOPATH="$PWD\.gopath"
 go vet ./...
@@ -69,8 +70,9 @@ go build ./cmd/erp-server
 ---
 
 ## Tài liệu Dự án & Bộ não chung
+- [Ma trận Bảo trì, Giới hạn `<= 800 dòng` & `191` Unit Tests](README_MAINTENANCE_MATRIX.md)
 - [Master Brain Hub](BRAIN.md)
-- [Tổng hợp Chi tiết 164 Unit Tests (Go + Python)](docs/unit_tests_detailed_summary.md)
+- [Tổng hợp Chi tiết Unit Tests (Go + Python)](docs/unit_tests_detailed_summary.md)
 - [Kế hoạch Phân công & Ma trận RACI 6 Agent (20 Tiêu chuẩn)](docs/enterprise_architecture_raci_and_work_plan.md)
 - [Hướng dẫn Triển khai Synology NAS](docs/deploy_synology_nas.md) · [VPS & Cloudflare](docs/deploy_vps_cloudflare.md)
 - [01 · System Architecture](docs/brain/01_SYSTEM_ARCHITECTURE.md) · [02 · AxisTech Module](docs/brain/02_MODULE_AXISSTREAM.md) · [03 · Security & Encryption](docs/brain/03_SECURITY_AND_ENCRYPTION.md)
