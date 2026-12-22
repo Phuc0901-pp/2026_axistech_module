@@ -1917,7 +1917,10 @@
       const dev = devices.find((d) => d.id === state.apiModuleDeviceId);
       const snap = snapMap[dev?.id] || { status: "NO_DATA", readings: [] };
       const devBuf = (dev && state.seriesHistory[dev.id]) || {};
-      const metricKeys = Object.keys(devBuf).filter((k) => devBuf[k]?.length);
+      const rawMetricKeys = Object.keys(devBuf).filter((k) => devBuf[k]?.length);
+      const metricKeys = window.ERPIcons && typeof window.ERPIcons.sortMetrics === "function"
+        ? window.ERPIcons.sortMetrics(rawMetricKeys)
+        : rawMetricKeys;
       if (!metricKeys.includes(state.apiModuleMetric)) {
         state.apiModuleMetric = metricKeys[0] || snap.readings?.[0]?.metric || "";
       }
@@ -1995,7 +1998,7 @@
         const mx = ws && ws.max != null ? Number(ws.max).toFixed(2) : maxV;
         const ptsBadge = ws && ws.count != null ? `<span class="stat-pill">${escapeHtml(`${ws.count}${ws.total ? "/" + ws.total : ""} pts`)}</span>` : "";
         const latestDisplay = isWindDirMetric && vals.length
-          ? `${window.ERPIcons.windDirectionInfo(vals[vals.length - 1]).deg}° ${window.ERPIcons.windDirectionInfo(vals[vals.length - 1]).cardinal}`
+          ? `${window.ERPIcons.windDirectionInfo(vals[vals.length - 1]).deg}° · ${window.ERPIcons.windDirectionInfo(vals[vals.length - 1]).labelVi}`
           : `${latestV} ${metricUnit}`.trim();
         $("apiModuleMetricStats").innerHTML = `<span class="stat-pill">Mới nhất <strong>${escapeHtml(latestDisplay)}</strong></span><span class="stat-pill">Min <strong>${escapeHtml(mn)}${unitLabel ? ` ${escapeHtml(unitLabel)}` : ""}</strong></span><span class="stat-pill">TB <strong>${escapeHtml(av)}</strong></span><span class="stat-pill">Max <strong>${escapeHtml(mx)}</strong></span>${ptsBadge}`;
       };

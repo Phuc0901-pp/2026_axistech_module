@@ -569,7 +569,50 @@ func (h *Handler) GetDeviceModule(w http.ResponseWriter, r *http.Request) {
 	for m := range metricSet {
 		availableMetrics = append(availableMetrics, m)
 	}
-	sort.Strings(availableMetrics)
+	metricDisplayRank := func(raw string) int {
+		k := strings.ToLower(strings.TrimSpace(raw))
+		switch k {
+		case "temperature", "air_temperature":
+			return 0
+		case "humidity", "relative_humidity":
+			return 1
+		case "rainfall_last_24hrs", "rainfall_24h":
+			return 2
+		case "rainfall_total", "rainfall", "precipitation_1h":
+			return 3
+		case "wind_direction":
+			return 4
+		case "wind_gust":
+			return 5
+		case "wind_speed":
+			return 6
+		case "atmos_pressure", "pressure":
+			return 7
+		case "msl_pressure":
+			return 8
+		case "dew_point":
+			return 9
+		case "solar_radiation":
+			return 10
+		case "uv_index":
+			return 11
+		case "delta_t":
+			return 12
+		case "signal_strength_dbm", "rssi":
+			return 13
+		case "battery_pct", "battery_level", "battery":
+			return 14
+		default:
+			return 999
+		}
+	}
+	sort.Slice(availableMetrics, func(i, j int) bool {
+		ri, rj := metricDisplayRank(availableMetrics[i]), metricDisplayRank(availableMetrics[j])
+		if ri != rj {
+			return ri < rj
+		}
+		return availableMetrics[i] < availableMetrics[j]
+	})
 
 	filtered := make([]domain.TelemetryReading, 0, len(history))
 	selectedMetric := requestedMetric

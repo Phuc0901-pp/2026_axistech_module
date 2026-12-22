@@ -1112,3 +1112,87 @@ func TestGUT097_DeviceTableMinutePaginationAndCompareHistoryPersistence(t *testi
 		t.Fatalf("expected export CSV to include both historical T1 (16:00 UTC+7) and new T2 (19:00 UTC+7), got code=%d body=%s", expRec.Code, csvBody)
 	}
 }
+
+func TestGUT098_VietnameseWindOrderAndChartTouchLightbox(t *testing.T) {
+	_, store, router := newGovWaveTestEnv(t)
+	fetch := func(p string) string {
+		r := httptest.NewRecorder()
+		router.ServeHTTP(r, httptest.NewRequest(http.MethodGet, p, nil))
+		if r.Code != http.StatusOK {
+			t.Fatalf("GET %s expected 200, got %d", p, r.Code)
+		}
+		return r.Body.String()
+	}
+
+	iconsJS := fetch("/js/icons.js")
+	for _, tok := range []string{
+		"info.labelVi",
+		"sortMetrics",
+		"rainfall_last_24hrs",
+		"rainfall_total",
+		"wind_direction",
+		"wind_gust",
+		"wind_speed",
+		"atmos_pressure",
+		"msl_pressure",
+		"dew_point",
+		"solar_radiation",
+		"uv_index",
+		"delta_t",
+		"signal_strength_dbm",
+		"battery_pct",
+	} {
+		if !strings.Contains(iconsJS, tok) {
+			t.Fatalf("icons.js missing %q", tok)
+		}
+	}
+
+	chartsJS := fetch("/js/charts.js")
+	if strings.Contains(chartsJS, "color:${theme.accent}") {
+		t.Fatal("charts.js still has undefined theme.accent in hover tooltip")
+	}
+	for _, tok := range []string{"ev.touches.length === 2", "isTouchScrubbing", "Math.min(620"} {
+		if !strings.Contains(chartsJS, tok) {
+			t.Fatalf("charts.js missing %q", tok)
+		}
+	}
+
+	chartsCSS := fetch("/css/charts-interactive.css")
+	for _, tok := range []string{"width: min(1440px, 95vw);", "touch-action: none;"} {
+		if !strings.Contains(chartsCSS, tok) {
+			t.Fatalf("charts-interactive.css missing %q", tok)
+		}
+	}
+
+	// Verify backend returns available_metrics in canonical 3-page order.
+	pid := store.GetProjects()[0].ID
+	devID := store.GetDevices(pid)[0].ID
+	ts := time.Now().UTC().Add(-5 * time.Minute)
+	v := 10.0
+	store.BulkIngestReadings(pid, []domain.TelemetryReading{
+		{DeviceID: devID, Metric: "battery_pct", Value: &v, Unit: "%", TimestampUTC: ts},
+		{DeviceID: devID, Metric: "temperature", Value: &v, Unit: "°C", TimestampUTC: ts},
+		{DeviceID: devID, Metric: "wind_direction", Value: &v, Unit: "deg", TimestampUTC: ts},
+		{DeviceID: devID, Metric: "humidity", Value: &v, Unit: "%", TimestampUTC: ts},
+	})
+	catReq := httptest.NewRequest(http.MethodGet, "/api/tbsgagtech/v1/modules/catalog", nil)
+	catReq.Header.Set("X-API-Key", "gov-wave-key")
+	catRec := httptest.NewRecorder()
+	router.ServeHTTP(catRec, catReq)
+	var cat struct {
+		Devices []struct{ Token string `json:"token"` } `json:"devices"`
+	}
+	_ = json.Unmarshal(catRec.Body.Bytes(), &cat)
+	devRec := httptest.NewRecorder()
+	router.ServeHTTP(devRec, httptest.NewRequest(http.MethodGet, "/api/tbsgagtech/v1/modules/devices/"+url.PathEscape(cat.Devices[0].Token)+"?hours=24", nil))
+	var devOut struct {
+		AvailableMetrics []string `json:"available_metrics"`
+	}
+	_ = json.Unmarshal(devRec.Body.Bytes(), &devOut)
+	if len(devOut.AvailableMetrics) < 4 {
+		t.Fatalf("expected at least 4 metrics, got %v", devOut.AvailableMetrics)
+	}
+	if devOut.AvailableMetrics[0] != "temperature" || devOut.AvailableMetrics[len(devOut.AvailableMetrics)-1] != "battery_pct" {
+		t.Fatalf("expected temperature first and battery_pct last, got %v", devOut.AvailableMetrics)
+	}
+}

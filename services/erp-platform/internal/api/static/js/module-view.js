@@ -715,11 +715,14 @@
     const sigStr = meta.signal_strength_dbm != null ? ` · RSSI: ${meta.signal_strength_dbm} dBm` : "";
     $("standaloneSubtitle").textContent = `ID: ${dev.external_id || "-"} · ${dev.source_code || "sensor"} · ${gpsText}${battStr}${sigStr}`;
 
-    const metrics = Array.isArray(d.available_metrics) && d.available_metrics.length
+    const rawMetrics = Array.isArray(d.available_metrics) && d.available_metrics.length
       ? d.available_metrics
       : (d.chart?.metric ? [d.chart.metric] : []);
+    const metrics = window.ERPIcons && typeof window.ERPIcons.sortMetrics === "function"
+      ? window.ERPIcons.sortMetrics(rawMetrics)
+      : rawMetrics;
     if (!state.metric || (metrics.length && !metrics.includes(state.metric))) {
-      state.metric = d.chart?.metric || metrics[0] || "";
+      state.metric = metrics[0] || d.chart?.metric || "";
     }
     const pagedMetrics = renderPillPager($("standaloneMetricPills"), metrics, {
       pageSize: getPillsPerPage(),
@@ -791,7 +794,7 @@
     const avgV = statVals.length ? (statVals.reduce((a, b) => a + b, 0) / statVals.length) : null;
     const latestV = vals.length ? vals[vals.length - 1].toFixed(2) : "-";
     const latestBadgeLabel = isWindDirMetric && vals.length
-      ? `${window.ERPIcons.windDirectionInfo(vals[vals.length - 1]).deg}° ${window.ERPIcons.windDirectionInfo(vals[vals.length - 1]).cardinal}`
+      ? `${window.ERPIcons.windDirectionInfo(vals[vals.length - 1]).deg}° · ${window.ERPIcons.windDirectionInfo(vals[vals.length - 1]).labelVi}`
       : latestV;
     const statsUnit = isWindDirMetric && speedVals.length ? "km/h" : metricUnit;
 

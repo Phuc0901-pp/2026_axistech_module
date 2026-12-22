@@ -301,31 +301,71 @@ window.ERPIcons = (() => {
   }
 
   const WIND_DIRS_16 = [
-    { code: "N", vi: "Bắc", icon: "arrow-up" },
-    { code: "NNE", vi: "Bắc Đông Bắc", icon: "arrow-up-right" },
-    { code: "NE", vi: "Đông Bắc", icon: "arrow-up-right" },
-    { code: "ENE", vi: "Đông Đông Bắc", icon: "arrow-up-right" },
-    { code: "E", vi: "Đông", icon: "arrow-right" },
-    { code: "ESE", vi: "Đông Đông Nam", icon: "arrow-down-right" },
-    { code: "SE", vi: "Đông Nam", icon: "arrow-down-right" },
-    { code: "SSE", vi: "Nam Đông Nam", icon: "arrow-down-right" },
-    { code: "S", vi: "Nam", icon: "arrow-down" },
-    { code: "SSW", vi: "Nam Tây Nam", icon: "arrow-down-left" },
-    { code: "SW", vi: "Tây Nam", icon: "arrow-down-left" },
-    { code: "WSW", vi: "Tây Tây Nam", icon: "arrow-down-left" },
-    { code: "W", vi: "Tây", icon: "arrow-left" },
-    { code: "WNW", vi: "Tây Tây Bắc", icon: "arrow-up-left" },
-    { code: "NW", vi: "Tây Bắc", icon: "arrow-up-left" },
-    { code: "NNW", vi: "Bắc Tây Bắc", icon: "arrow-up-left" },
+    { code: "N", shortVi: "B", vi: "Bắc", icon: "arrow-up" },
+    { code: "NNE", shortVi: "BĐB", vi: "Bắc Đông Bắc", icon: "arrow-up-right" },
+    { code: "NE", shortVi: "ĐB", vi: "Đông Bắc", icon: "arrow-up-right" },
+    { code: "ENE", shortVi: "ĐĐB", vi: "Đông Đông Bắc", icon: "arrow-up-right" },
+    { code: "E", shortVi: "Đ", vi: "Đông", icon: "arrow-right" },
+    { code: "ESE", shortVi: "ĐĐN", vi: "Đông Đông Nam", icon: "arrow-down-right" },
+    { code: "SE", shortVi: "ĐN", vi: "Đông Nam", icon: "arrow-down-right" },
+    { code: "SSE", shortVi: "NĐN", vi: "Nam Đông Nam", icon: "arrow-down-right" },
+    { code: "S", shortVi: "N", vi: "Nam", icon: "arrow-down" },
+    { code: "SSW", shortVi: "NTN", vi: "Nam Tây Nam", icon: "arrow-down-left" },
+    { code: "SW", shortVi: "TN", vi: "Tây Nam", icon: "arrow-down-left" },
+    { code: "WSW", shortVi: "TTN", vi: "Tây Tây Nam", icon: "arrow-down-left" },
+    { code: "W", shortVi: "T", vi: "Tây", icon: "arrow-left" },
+    { code: "WNW", shortVi: "TTB", vi: "Tây Tây Bắc", icon: "arrow-up-left" },
+    { code: "NW", shortVi: "TB", vi: "Tây Bắc", icon: "arrow-up-left" },
+    { code: "NNW", shortVi: "BTB", vi: "Bắc Tây Bắc", icon: "arrow-up-left" },
   ];
+
+  const METRIC_DISPLAY_ORDER = [
+    ["temperature", "air_temperature"],
+    ["humidity", "relative_humidity"],
+    ["rainfall_last_24hrs", "rainfall_24h"],
+    ["rainfall_total", "rainfall", "precipitation_1h"],
+    ["wind_direction"],
+    ["wind_gust"],
+    ["wind_speed"],
+    ["atmos_pressure", "pressure"],
+    ["msl_pressure"],
+    ["dew_point"],
+    ["solar_radiation"],
+    ["uv_index"],
+    ["delta_t"],
+    ["signal_strength_dbm", "rssi"],
+    ["battery_pct", "battery_level", "battery"],
+  ];
+
+  function metricRank(rawKey) {
+    const key = String(rawKey || "")
+      .trim()
+      .replace(/([a-z0-9])([A-Z])/g, "$1_$2")
+      .toLowerCase()
+      .replace(/[\s-]+/g, "_")
+      .replace(/_d\d+$/, "");
+    for (let i = 0; i < METRIC_DISPLAY_ORDER.length; i++) {
+      if (METRIC_DISPLAY_ORDER[i].includes(key)) return i;
+    }
+    return 999;
+  }
+
+  function sortMetrics(keys) {
+    return [...(keys || [])].sort((a, b) => {
+      const ra = metricRank(a);
+      const rb = metricRank(b);
+      if (ra !== rb) return ra - rb;
+      return String(a).localeCompare(String(b));
+    });
+  }
 
   function windDirectionInfo(degVal) {
     const num = Number(degVal);
-    if (!isFinite(num)) return { deg: null, cardinal: "-", labelVi: "Không rõ", icon: "compass" };
+    if (!isFinite(num)) return { deg: null, cardinal: "-", shortVi: "-", labelVi: "Không rõ", icon: "compass" };
     const norm = ((num % 360) + 360) % 360;
     const idx = Math.round(norm / 22.5) % 16;
     const entry = WIND_DIRS_16[idx] || WIND_DIRS_16[0];
-    return { deg: Math.round(norm), cardinal: entry.code, labelVi: entry.vi, icon: entry.icon };
+    return { deg: Math.round(norm), cardinal: entry.code, shortVi: entry.shortVi, labelVi: entry.vi, icon: entry.icon };
   }
 
   function escapeHtml(val) {
@@ -340,7 +380,7 @@ window.ERPIcons = (() => {
   function windDirectionBadgeHtml(degVal) {
     const info = windDirectionInfo(degVal);
     if (info.deg == null) return `<span class="wind-dir-badge">-</span>`;
-    return `<span class="wind-dir-badge" title="${escapeHtml(`${info.deg}° · ${info.cardinal} (${info.labelVi})`)}" data-cardinal="${escapeHtml(info.cardinal)}"><span class="wind-dir-arrow" style="transform:rotate(${info.deg}deg);" aria-hidden="true">${iconHtml("arrow-up", 13)}</span><span class="tabular-nums">${info.deg}° · ${escapeHtml(info.cardinal)}</span></span>`;
+    return `<span class="wind-dir-badge" title="${escapeHtml(`${info.deg}° · ${info.labelVi} (${info.cardinal})`)}" data-cardinal="${escapeHtml(info.cardinal)}"><span class="wind-dir-arrow" style="transform:rotate(${info.deg}deg);" aria-hidden="true">${iconHtml("arrow-up", 13)}</span><span class="tabular-nums">${info.deg}° · ${escapeHtml(info.labelVi)}</span></span>`;
   }
 
   return {
@@ -351,6 +391,8 @@ window.ERPIcons = (() => {
     weatherSymbolHtml,
     weatherSymbolBadgeHtml,
     getMetricMeta,
+    METRIC_DISPLAY_ORDER,
+    sortMetrics,
     windDirectionInfo,
     windDirectionBadgeHtml,
     iconHtml,

@@ -758,9 +758,15 @@ window.ERPCharts = (() => {
     lb.backdrop.classList.add("is-open");
     document.body.style.overflow = "hidden";
 
+    const isDesktop = window.innerWidth > 768;
+    const lbHeight = isDesktop
+      ? Math.min(620, Math.max(420, Math.round(window.innerHeight * 0.68)))
+      : Math.min(400, Math.max(260, Math.round(window.innerHeight * 0.48)));
+    lb.canvas.style.height = `${lbHeight}px`;
+
     const lbOpts = {
       ...sourceState.opts,
-      height: Math.min(440, Math.max(260, Math.round(window.innerHeight * 0.56))),
+      height: lbHeight,
       isLightbox: true,
       onWindowStats: null,
       stateKey: `${sourceState.stateKey || "chart"}::lightbox`,
@@ -1091,6 +1097,7 @@ window.ERPCharts = (() => {
     const showHoverTooltip = (clientX, clientY) => {
       const tooltip = state.tooltip;
       if (!tooltip || !state.columns.length || state.isPanning) return;
+      const pal = getThemePalette(canvas);
       const rect = canvas.getBoundingClientRect();
       const mx = clientX - rect.left;
       const my = clientY - rect.top;
@@ -1104,6 +1111,10 @@ window.ERPCharts = (() => {
         }
       });
       if (!nearest) return;
+      if (state.hoverColumn !== nearest) {
+        state.hoverColumn = nearest;
+        drawRealtimeCanvas(canvas, state, performance.now());
+      }
       tooltip.innerHTML =
         `<div style="font-weight:700;margin-bottom:4px;">${escapeHtml(nearest.time)}</div>` +
         nearest.items
@@ -1112,10 +1123,10 @@ window.ERPCharts = (() => {
             if (it.windDirDeg != null && isFinite(it.windDirDeg)) {
               const info = window.ERPIcons && window.ERPIcons.windDirectionInfo
                 ? window.ERPIcons.windDirectionInfo(it.windDirDeg)
-                : { deg: Math.round(((it.windDirDeg % 360) + 360) % 360), cardinal: "-", labelVi: "" };
-              let html = `<div style="display:flex;justify-content:space-between;gap:12px;"><span style="color:${col}">● Hướng gió</span><b class="tabular-nums">${info.deg}° (${escapeHtml(info.cardinal)}${info.labelVi ? ` · ${escapeHtml(info.labelVi)}` : ""})</b></div>`;
+                : { deg: Math.round(((it.windDirDeg % 360) + 360) % 360), cardinal: "-", shortVi: "-", labelVi: "Không rõ" };
+              let html = `<div style="display:flex;justify-content:space-between;gap:12px;"><span style="color:${col}">● Hướng gió</span><b class="tabular-nums">${info.deg}° · ${escapeHtml(info.labelVi)}</b></div>`;
               if (it.windSpeed != null && isFinite(it.windSpeed)) {
-                html += `<div style="display:flex;justify-content:space-between;gap:12px;"><span style="color:${theme.accent}">● Tốc độ gió</span><b class="tabular-nums">${it.windSpeed.toFixed(1)} km/h</b></div>`;
+                html += `<div style="display:flex;justify-content:space-between;gap:12px;"><span style="color:${pal.accent}">● Tốc độ gió</span><b class="tabular-nums">${it.windSpeed.toFixed(1)} km/h</b></div>`;
               }
               return html;
             }
@@ -1126,21 +1137,31 @@ window.ERPCharts = (() => {
       positionTooltip(canvas, tooltip, rect, mx, my, 208, 44);
     };
 
+    const clearHoverTooltip = () => {
+      if (state.tooltip) state.tooltip.style.display = "none";
+      if (state.hoverColumn) {
+        state.hoverColumn = null;
+        drawRealtimeCanvas(canvas, state, performance.now());
+      }
+    };
+
     canvas.addEventListener("pointerdown", (ev) => {
       const span = state.endRatio - state.startRatio;
       if (span >= 0.999 || !state.geometry) return;
       if (ev.pointerType === "mouse" && ev.button !== 0) return;
+      if (ev.pointerType === "touch") return;
       state.isPanning = true;
       state.dragStartX = ev.clientX;
       state.dragStartStart = state.startRatio;
       state.dragStartEnd = state.endRatio;
       state.pointerId = ev.pointerId;
       canvas.classList.add("is-panning");
-      if (state.tooltip) state.tooltip.style.display = "none";
+      clearHoverTooltip();
       try { canvas.setPointerCapture(ev.pointerId); } catch (_) {}
     });
 
     canvas.addEventListener("pointermove", (ev) => {
+      if (ev.pointerType === "touch") return;
       if (state.isPanning && state.geometry) {
         const cw = Math.max(40, state.geometry.cw);
         const span = state.dragStartEnd - state.dragStartStart;
@@ -1155,6 +1176,10 @@ window.ERPCharts = (() => {
         return;
       }
       showHoverTooltip(ev.clientX, ev.clientY);
+    });
+
+    canvas.addEventListener("mousemove", (ev) => {
+      if (!state.isPanning) showHoverTooltip(ev.clientX, ev.clientY);
     });
 
     const endPan = (ev) => {
@@ -1173,25 +1198,120 @@ window.ERPCharts = (() => {
     canvas.addEventListener("pointerup", endPan);
     canvas.addEventListener("pointercancel", endPan);
     canvas.addEventListener("pointerleave", () => {
-      if (!state.isPanning && state.tooltip) {
-        state.tooltip.style.display = "none";
-      }
+      if (!state.isPanning) clearHoverTooltip();
+    });
+    canvas.addEventListener("mouseleave", () => {
+      if (!state.isPanning) clearHoverTooltip();
     });
 
-    const handleTouchTooltip = (ev) => {
-      if (state.isPanning) return;
-      const touch = ev.touches && ev.touches[0]
-        ? ev.touches[0]
-        : (ev.changedTouches && ev.changedTouches[0] ? ev.changedTouches[0] : null);
-      if (touch) showHoverTooltip(touch.clientX, touch.clientY);
-    };
-    canvas.ontouchstart = handleTouchTooltip;
-    canvas.ontouchmove = handleTouchTooltip;
-    canvas.ontouchend = () => {
-      if (!state.isPanning && state.tooltip) {
-        state.tooltip.style.display = "none";
+    const cancelTouchHold = () => {
+      if (state.touchHoldTimer) {
+        clearTimeout(state.touchHoldTimer);
+        state.touchHoldTimer = 0;
       }
     };
+
+    const getTouchDist = (t1, t2) => Math.hypot(t2.clientX - t1.clientX, t2.clientY - t1.clientY);
+
+    canvas.addEventListener(
+      "touchstart",
+      (ev) => {
+        if (!ev.touches || !ev.touches.length) return;
+        if (ev.touches.length === 2) {
+          cancelTouchHold();
+          state.isTouchScrubbing = false;
+          state.isPanning = false;
+          state.pinchDist = getTouchDist(ev.touches[0], ev.touches[1]);
+          clearHoverTooltip();
+          if (ev.cancelable) ev.preventDefault();
+          return;
+        }
+        if (ev.touches.length === 1) {
+          const t = ev.touches[0];
+          state.pinchDist = 0;
+          state.touchStartX = t.clientX;
+          state.touchStartY = t.clientY;
+          state.dragStartX = t.clientX;
+          state.dragStartStart = state.startRatio;
+          state.dragStartEnd = state.endRatio;
+          state.isTouchScrubbing = false;
+          cancelTouchHold();
+          state.touchHoldTimer = setTimeout(() => {
+            state.touchHoldTimer = 0;
+            state.isTouchScrubbing = true;
+            showHoverTooltip(t.clientX, t.clientY);
+          }, 160);
+        }
+      },
+      { passive: false }
+    );
+
+    canvas.addEventListener(
+      "touchmove",
+      (ev) => {
+        if (!ev.touches || !ev.touches.length) return;
+        if (ev.touches.length === 2) {
+          cancelTouchHold();
+          const dist = getTouchDist(ev.touches[0], ev.touches[1]);
+          if (state.pinchDist > 10 && dist > 10 && state.geometry) {
+            const rect = canvas.getBoundingClientRect();
+            const midX = (ev.touches[0].clientX + ev.touches[1].clientX) / 2 - rect.left;
+            const anchor = clamp((midX - state.geometry.padL) / Math.max(1, state.geometry.cw), 0, 1);
+            const factor = state.pinchDist / dist;
+            state.pinchDist = dist;
+            applyZoomFactor(canvas, state, factor, anchor);
+          } else {
+            state.pinchDist = dist;
+          }
+          if (ev.cancelable) ev.preventDefault();
+          return;
+        }
+        if (ev.touches.length === 1) {
+          const t = ev.touches[0];
+          const dx = t.clientX - state.touchStartX;
+          const dy = t.clientY - state.touchStartY;
+          const span = state.endRatio - state.startRatio;
+          if (state.isTouchScrubbing) {
+            if (ev.cancelable) ev.preventDefault();
+            showHoverTooltip(t.clientX, t.clientY);
+            return;
+          }
+          if (span < 0.999 && state.geometry && Math.abs(dx) > 8 && Math.abs(dx) > Math.abs(dy)) {
+            cancelTouchHold();
+            state.isPanning = true;
+            const cw = Math.max(40, state.geometry.cw);
+            const dragDx = t.clientX - state.dragStartX;
+            const nextStart = clamp(state.dragStartStart - (dragDx / cw) * span, 0, 1 - span);
+            state.startRatio = nextStart;
+            state.endRatio = nextStart + span;
+            state.rangeKey = "custom";
+            persistState(state);
+            drawRealtimeCanvas(canvas, state);
+            if (ev.cancelable) ev.preventDefault();
+            return;
+          }
+          if (Math.abs(dx) > Math.abs(dy) && Math.abs(dx) > 6) {
+            cancelTouchHold();
+            state.isTouchScrubbing = true;
+            if (ev.cancelable) ev.preventDefault();
+            showHoverTooltip(t.clientX, t.clientY);
+          } else if (Math.abs(dy) > 12) {
+            cancelTouchHold();
+          }
+        }
+      },
+      { passive: false }
+    );
+
+    const endTouch = () => {
+      cancelTouchHold();
+      state.pinchDist = 0;
+      state.isTouchScrubbing = false;
+      state.isPanning = false;
+      clearHoverTooltip();
+    };
+    canvas.addEventListener("touchend", endTouch);
+    canvas.addEventListener("touchcancel", endTouch);
 
     canvas.addEventListener(
       "wheel",
@@ -1608,7 +1728,7 @@ window.ERPCharts = (() => {
         if (isWindDir) {
           const degVal = refPoints[idx]?.dirDeg;
           const card = window.ERPIcons && window.ERPIcons.windDirectionInfo
-            ? window.ERPIcons.windDirectionInfo(degVal).cardinal
+            ? window.ERPIcons.windDirectionInfo(degVal).shortVi
             : "-";
           ctx.fillStyle = theme.textSoft;
           ctx.font = "700 10px system-ui";
@@ -1681,11 +1801,11 @@ window.ERPCharts = (() => {
       ctx.textAlign = "center";
       ctx.textBaseline = "middle";
       ctx.fillStyle = theme.danger;
-      ctx.fillText("N", rx, ry - rad + 4);
+      ctx.fillText("B", rx, ry - rad + 4);
       ctx.fillStyle = theme.muted;
-      ctx.fillText("S", rx, ry + rad - 4);
-      ctx.fillText("E", rx + rad - 4, ry);
-      ctx.fillText("W", rx - rad + 4, ry);
+      ctx.fillText("N", rx, ry + rad - 4);
+      ctx.fillText("Đ", rx + rad - 4, ry);
+      ctx.fillText("T", rx - rad + 4, ry);
       const lastDeg = refPoints.length ? Number(refPoints[refPoints.length - 1].dirDeg) : NaN;
       if (isFinite(lastDeg)) {
         ctx.translate(rx, ry);
@@ -1988,6 +2108,33 @@ window.ERPCharts = (() => {
     }
 
     state.columns = columns.filter(Boolean);
+
+    if (state.hoverColumn && isFinite(state.hoverColumn.x)) {
+      const hx = clamp(state.hoverColumn.x, padL, w - padR);
+      ctx.save();
+      ctx.setLineDash([4, 4]);
+      ctx.strokeStyle = theme.accent;
+      ctx.globalAlpha = 0.72;
+      ctx.lineWidth = 1.2;
+      ctx.beginPath();
+      ctx.moveTo(hx, padT);
+      ctx.lineTo(hx, padT + ch);
+      ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.globalAlpha = 1;
+      (state.hoverColumn.items || []).forEach((it) => {
+        if (!isFinite(Number(it.val))) return;
+        const hy = clamp(yOf(Number(it.val)), padT, padT + ch);
+        ctx.fillStyle = safeColor(it.color, theme.accent);
+        ctx.strokeStyle = theme.surface;
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.arc(hx, hy, 4.8, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+      });
+      ctx.restore();
+    }
 
     const firstLbl = refLabels.length ? String(refLabels[0]).slice(-8) : "";
     const lastLbl = refLabels.length ? String(refLabels[refLabels.length - 1]).slice(-8) : "";

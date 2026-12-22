@@ -369,13 +369,13 @@
 }
 
 .erp-chart-lightbox-dialog {
-  width: min(1120px, 100%);
-  max-height: calc(100vh - 36px);
+  width: min(1440px, 95vw);
+  max-height: 94vh;
   overflow-y: auto;
   display: flex;
   flex-direction: column;
   gap: 12px;
-  padding: 16px 18px;
+  padding: 18px 22px;
   border-radius: var(--radius-lg, 16px);
   border: 1px solid var(--border);
   background: var(--surface);
@@ -444,7 +444,8 @@
 
 .erp-chart-lightbox-canvas {
   width: 100%;
-  min-height: 280px;
+  min-height: 360px;
+  touch-action: none;
 }
 
 /* Light Theme Refinements */
@@ -505,8 +506,14 @@
   }
 
   .erp-chart-lightbox-dialog {
+    width: 100%;
     padding: 12px;
-    max-height: calc(100vh - 20px);
+    max-height: calc(100vh - 16px);
+  }
+
+  .erp-chart-lightbox .erp-chart-btn {
+    min-height: 32px;
+    min-width: 32px;
   }
 
   .erp-chart-stats {
