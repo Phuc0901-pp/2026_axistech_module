@@ -15,9 +15,7 @@
     `;
     const gps = d.geolocation?.coordinates;
     const gpsText = gps ? `GPS: ${Number(gps.latitude).toFixed(5)}, ${Number(gps.longitude).toFixed(5)}` : "GPS: N/A";
-    const battStr = meta.battery_level != null ? ` · Batt: ${meta.battery_level}%` : "";
-    const sigStr = meta.signal_strength_dbm != null ? ` · RSSI: ${meta.signal_strength_dbm} dBm` : "";
-    $("standaloneSubtitle").textContent = `ID: ${dev.external_id || "-"} · ${dev.source_code || "sensor"} · ${gpsText}${battStr}${sigStr}`;
+    $("standaloneSubtitle").textContent = dev.external_id ? `ID: ${dev.external_id}` : "";
 
     const rawMetrics = Array.isArray(d.available_metrics) && d.available_metrics.length
       ? d.available_metrics
@@ -212,7 +210,7 @@
     const lon = Number(loc.longitude);
     const gpsText = (isFinite(lat) && isFinite(lon)) ? `GPS: ${lat.toFixed(5)}, ${lon.toFixed(5)}` : "GPS: N/A";
     const elevStr = loc.elevation != null ? ` · Elev: ${loc.elevation}m` : "";
-    $("standaloneSubtitle").textContent = `${gpsText}${elevStr} · TZ: UTC+7 (VN)`;
+    $("standaloneSubtitle").textContent = "Dự báo thời tiết · UTC+7";
 
     if (!state.metric) state.metric = "temperature";
     const pagedFcMetrics = renderPillPager($("standaloneMetricPills"), FORECAST_METRICS, {

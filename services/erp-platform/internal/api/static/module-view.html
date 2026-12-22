@@ -19,31 +19,34 @@
 <body>
   <div class="standalone-shell">
     <header class="standalone-header">
-      <div class="standalone-title-wrap">
-        <div id="standaloneIcon" class="icon-avatar" style="width:46px;height:46px;">
-          <i data-lucide="cpu"></i>
+      <div class="standalone-brand-bar">
+        <div class="standalone-brand-group">
+          <span class="standalone-brand-logo" title="Tân Bảo AgTech">
+            <img src="/img/logo.png" alt="Logo Tân Bảo AgTech" class="standalone-logo-img" />
+          </span>
+          <span class="standalone-brand-sep" aria-hidden="true"></span>
+          <span class="standalone-brand-tag">Cổng Giám Sát Dữ Liệu</span>
         </div>
-        <div style="min-width:0;">
-          <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
-            <strong id="standaloneTitle" style="font-size:1.08rem;">Loading Module...</strong>
-            <span id="standaloneStatusSlot"></span>
-          </div>
-          <div id="standaloneSubtitle" class="mono" style="color:var(--muted);margin-top:2px;">Waiting for authenticated telemetry...</div>
-        </div>
-      </div>
-
-      <div class="header-actions">
         <div class="standalone-actions-status">
           <span id="standaloneLiveBadge" class="status-pill live">
             <i data-lucide="radio"></i><span>LIVE AUTO-SYNC</span>
           </span>
-          <span id="standaloneUpdatedAt" class="badge badge-info tabular-nums">--:--:-- UTC+7</span>
+          <span id="standaloneUpdatedAt" class="standalone-clock tabular-nums">--:--:-- UTC+7</span>
           <span id="standaloneUserBadge" class="badge badge-ok" hidden>
             <i data-lucide="user-check"></i><span id="standaloneUserName"></span>
           </span>
           <button id="standaloneThemeBtn" type="button" class="btn btn-ghost btn-sm" title="Toggle Theme">
             <i data-lucide="sun-moon"></i><span>Theme</span>
           </button>
+        </div>
+      </div>
+
+      <div class="standalone-device-bar">
+        <div class="standalone-title-wrap">
+          <div id="standaloneIcon" hidden aria-hidden="true"><i data-lucide="cpu"></i></div>
+          <strong id="standaloneTitle" class="standalone-title">Loading Module...</strong>
+          <span id="standaloneStatusSlot"></span>
+          <span id="standaloneSubtitle" class="standalone-id-chip mono">Đang tải...</span>
         </div>
         <div class="standalone-actions-tools">
           <button id="standaloneThresholdBtn" type="button" class="btn btn-ghost btn-sm" title="Cài đặt ngưỡng cảnh báo email">
@@ -55,11 +58,11 @@
           <button id="standaloneChangePwBtn" type="button" class="btn btn-ghost btn-sm" hidden title="Đổi mật khẩu">
             <i data-lucide="key-round"></i><span>Đổi mật khẩu</span>
           </button>
-          <button id="standaloneLogoutBtn" type="button" class="btn btn-ghost btn-sm" hidden title="Đăng xuất">
-            <i data-lucide="log-out"></i><span>Đăng xuất</span>
-          </button>
           <button id="standaloneTourBtn" type="button" class="btn btn-ghost btn-sm" title="Hướng dẫn sử dụng">
             <i data-lucide="compass"></i><span>Hướng dẫn</span>
+          </button>
+          <button id="standaloneLogoutBtn" type="button" class="btn btn-ghost btn-sm" hidden title="Đăng xuất">
+            <i data-lucide="log-out"></i><span>Đăng xuất</span>
           </button>
         </div>
       </div>
@@ -239,7 +242,7 @@
     <div class="mod-auth-card">
       <div class="mod-auth-brand">
         <div style="display:flex;align-items:center;gap:10px;min-width:0;">
-          <i data-lucide="shield-check" style="width:24px;height:24px;color:var(--accent);flex:0 0 auto;"></i>
+          <img src="/img/logo.png" alt="Logo công ty" class="standalone-auth-logo" />
           <div>
             <strong>Xác thực truy cập API Page</strong>
             <div id="modAuthPageLabel" class="kpi-sub">Vui lòng đăng nhập hoặc đăng ký tài khoản (kích hoạt email 24 giờ)</div>

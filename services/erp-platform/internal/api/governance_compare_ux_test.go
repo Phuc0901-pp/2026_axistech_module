@@ -651,11 +651,23 @@ func TestGUT099_AllSourceFilesUnder800Lines(t *testing.T) {
 	}
 
 	_, _, router := newGovWaveTestEnv(t)
-	for _, route := range []string{"/", "/js/app.js", "/js/charts.js", "/js/module-view.js", "/css/app.css"} {
+	for _, route := range []string{"/", "/js/app.js", "/js/charts.js", "/js/module-view.js", "/css/app.css", "/img/logo.png"} {
 		rec := httptest.NewRecorder()
 		router.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, route, nil))
 		if rec.Code != http.StatusOK || rec.Body.Len() == 0 {
 			t.Fatalf("GET %s expected 200 non-empty bundled asset, got code=%d len=%d", route, rec.Code, rec.Body.Len())
 		}
+	}
+	mvRec := httptest.NewRecorder()
+	router.ServeHTTP(mvRec, httptest.NewRequest(http.MethodGet, "/module-view.html", nil))
+	mvHTML := mvRec.Body.String()
+	if mvRec.Code != http.StatusOK || !strings.Contains(mvHTML, "standalone-logo-img") || !strings.Contains(mvHTML, "standalone-auth-logo") || !strings.Contains(mvHTML, "standalone-brand-sep") {
+		t.Fatalf("module-view.html missing clean brand header classes (code=%d)", mvRec.Code)
+	}
+	mvJSRec := httptest.NewRecorder()
+	router.ServeHTTP(mvJSRec, httptest.NewRequest(http.MethodGet, "/js/module-view.js", nil))
+	mvJS := mvJSRec.Body.String()
+	if strings.Contains(mvJS, "· Batt:") || strings.Contains(mvJS, "· RSSI:") {
+		t.Fatal("module-view.js must not show Batt or RSSI inside standalone header subtitle")
 	}
 }
