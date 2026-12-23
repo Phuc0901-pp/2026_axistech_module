@@ -185,7 +185,7 @@ func (h *Handler) buildCompositeCompareRows(ctx context.Context, token, metricFi
 		}
 	}
 
-	const maxMatchDelta = 30 * time.Minute
+	const maxMatchDelta = 10 * time.Minute
 	nowUTC := time.Now().UTC()
 	toPersist := make([]domain.CompositeCompareRecord, 0)
 	histCache := make(map[string][]domain.TelemetryReading)
@@ -217,11 +217,11 @@ func (h *Handler) buildCompositeCompareRows(ctx context.Context, token, metricFi
 			fcName = "[DB] " + fs.name
 			steps = fs.steps
 		}
-		// Enforce strict 1-to-1 matching within ±30m so each device reading matches at most one forecast hour.
+		// Match strictly within ±10m of a reached (non-future) forecast hour (excludes XX:11–XX:49).
 		bestByDevTS := make(map[string]matchCandidate)
 		for j := range steps {
 			st := &steps[j]
-			if st.TimeUTC.IsZero() {
+			if st.TimeUTC.IsZero() || st.TimeUTC.After(nowUTC) {
 				continue
 			}
 			valB, unitB, hasVal := forecastStepValue(*st, p.MetricB)
@@ -305,6 +305,17 @@ func (h *Handler) buildCompositeCompareRows(ctx context.Context, token, metricFi
 			if !strings.EqualFold(rec.MetricA, filtNorm) && !strings.EqualFold(rec.MetricB, filtNorm) &&
 				canonicalCompareMetric(rec.MetricA) != filtCanon && canonicalCompareMetric(rec.MetricB) != filtCanon {
 				continue
+			}
+		}
+		if devTS, err1 := time.Parse(time.RFC3339, rec.DeviceTimeUTC); err1 == nil {
+			if fcTS, err2 := time.Parse(time.RFC3339, rec.ForecastTimeUTC); err2 == nil {
+				d := devTS.Sub(fcTS)
+				if d < 0 {
+					d = -d
+				}
+				if fcTS.After(nowUTC) || d > maxMatchDelta {
+					continue
+				}
 			}
 		}
 		rows = append(rows, compositeCompareRow{

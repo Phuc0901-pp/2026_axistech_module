@@ -173,11 +173,16 @@
   }
 
   if ($("apiModuleDateSearch")) {
-    $("apiModuleDateSearch").addEventListener("change", (e) => {
-      state.apiModuleDate = String(e.target.value || "").trim();
+    const applyApiDate = (e) => {
+      const val = String(e.target.value || "").trim();
+      if (val !== "" && !/^(19|20)\d{2}-\d{2}-\d{2}$/.test(val)) return;
+      if (state.apiModuleDate === val && e.type === "input") return;
+      state.apiModuleDate = val;
       state.apiModulePage = 1;
       renderApiModuleDevice();
-    });
+    };
+    $("apiModuleDateSearch").addEventListener("input", applyApiDate);
+    $("apiModuleDateSearch").addEventListener("change", applyApiDate);
   }
 
   if ($("apiModuleDateClearBtn")) {

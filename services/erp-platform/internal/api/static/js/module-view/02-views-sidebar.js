@@ -275,6 +275,16 @@
       r6: p.r6 ?? null,
       ws: p.ws ?? null,
     }));
+    const dInputEl = $("standaloneDateSearch");
+    if (dInputEl && allFcPts.length) {
+      const ymds = allFcPts.map((p) => {
+        const ms = parseTimestampMs(p.ts);
+        if (!isFinite(ms)) return "";
+        const vn = new Date(ms + 7 * 3600000);
+        return `${vn.getUTCFullYear()}-${String(vn.getUTCMonth() + 1).padStart(2, "0")}-${String(vn.getUTCDate()).padStart(2, "0")}`;
+      }).filter(Boolean).sort();
+      if (ymds.length) { dInputEl.min = ymds[0]; dInputEl.max = ymds[ymds.length - 1]; }
+    }
     const filteredFcPts = filterPointsByVnDate(allFcPts, state.filterDate);
     syncStandaloneDateHint(state.filterDate, filteredFcPts.length);
     const pts = filteredFcPts.slice(-400);
@@ -341,9 +351,11 @@
     });
     $("standaloneTableBody").innerHTML = displayFcRows.map((r) => {
       const is6h = (r.interval_hours || 1) >= 6;
-      const intervalBadge = is6h
-        ? `<span class="badge badge-ok" style="margin-left:6px;font-size:0.68rem;padding:1px 6px;">6h</span>`
-        : `<span class="badge" style="margin-left:6px;font-size:0.68rem;padding:1px 6px;background:rgba(148,163,184,0.16);color:#94a3b8;border:1px solid rgba(148,163,184,0.35);">1h</span>`;
+      const intervalBadge = state.metric === "precipitation_1h"
+        ? (is6h
+          ? `<span class="badge badge-ok" style="margin-left:6px;font-size:0.68rem;padding:1px 6px;">6h</span>`
+          : `<span class="badge" style="margin-left:6px;font-size:0.68rem;padding:1px 6px;background:rgba(148,163,184,0.16);color:#94a3b8;border:1px solid rgba(148,163,184,0.35);">1h</span>`)
+        : "";
       return `
       <tr data-row-key="${escapeHtml(r.time_utc || r.time_local || "")}">
         <td data-label="Thời gian (UTC+7)" class="tabular-nums">${escapeHtml(formatTableDateTime(r.time_utc || r.time_local, "-"))}${intervalBadge}</td>

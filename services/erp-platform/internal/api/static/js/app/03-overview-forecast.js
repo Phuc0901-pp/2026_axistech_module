@@ -225,15 +225,12 @@
     const fcSlice = fcStepsAll.slice((safeFcPage - 1) * PAGE_SIZE, safeFcPage * PAGE_SIZE);
     $("forecastStepsBody").innerHTML = fcSlice.map((s) => {
       const is6h = (s.interval_hours || 1) >= 6;
-      const intervalBadge = is6h
-        ? `<span class="badge badge-ok" style="margin-left:6px;font-size:0.68rem;padding:1px 6px;">6h</span>`
-        : `<span class="badge" style="margin-left:6px;font-size:0.68rem;padding:1px 6px;background:rgba(148,163,184,0.16);color:#94a3b8;border:1px solid rgba(148,163,184,0.35);">1h</span>`;
       const rainCell = s.precipitation_1h != null
         ? f(s.precipitation_1h)
         : (is6h && s.precipitation_6h != null ? `${f(s.precipitation_6h)} (6h)` : "-");
       return `
       <tr class="tabular-nums">
-        <td data-label="Time (UTC+7)">${escapeHtml(formatTableDateTime(s.time_utc || s.time_local, "-"))}${intervalBadge}</td>
+        <td data-label="Time (UTC+7)">${escapeHtml(formatTableDateTime(s.time_utc || s.time_local, "-"))}</td>
         <td data-label="Temp (°C)">${escapeHtml(f(s.temperature))}</td>
         <td data-label="Feels (°C)">${escapeHtml(f(s.feels_like))}</td>
         <td data-label="RH (%)">${escapeHtml(f(s.humidity))}</td>

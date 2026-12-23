@@ -1,0 +1,329 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>Video Hướng Dẫn Cổng Giám Sát — TanBao AgTech</title>
+<style>
+  :root { --accent:#16a34a; --accent-hi:#22c55e; --bg:#07110d; --panel:#0f1d18; --text:#f8fafc; --muted:#94a3b8; }
+  * { box-sizing:border-box; margin:0; padding:0; }
+  body { background:var(--bg); color:var(--text); font-family:"Segoe UI","Inter",system-ui,sans-serif; min-height:100vh; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:14px; padding:16px; }
+  .stage-wrap { width:min(1280px, 96vw); aspect-ratio:16/9; background:#030806; border-radius:16px; overflow:hidden; position:relative; border:1px solid rgba(34,197,94,.28); box-shadow:0 24px 60px rgba(0,0,0,.55); }
+  .slide { position:absolute; inset:0; opacity:0; transition:opacity .7s ease; pointer-events:none; display:flex; align-items:center; justify-content:center; overflow:hidden; }
+  .slide.active { opacity:1; pointer-events:auto; }
+  .slide img.bg { position:absolute; inset:0; width:100%; height:100%; object-fit:cover; transform:scale(1.0); transition:transform 14s ease-out; z-index:0; }
+  .slide.active img.bg.kb { transform:scale(1.055); }
+  .slide img.shot { width:100%; height:100%; object-fit:contain; background:#060d0a; transform:scale(1.0); transition:transform 12s ease-out; }
+  .slide.active img.shot.kb { transform:scale(1.03); }
+  .mobile-frame { position:relative; z-index:2; flex:0 0 auto; height:88%; aspect-ratio:390/844; border-radius:30px; border:6px solid #1e293b; box-shadow:0 20px 50px rgba(0,0,0,.65); overflow:hidden; background:#0b1210; }
+  .mobile-frame img { width:100%; height:100%; object-fit:cover; object-position:top; }
+  .card-overlay { position:absolute; inset:0; z-index:2; display:flex; flex-direction:column; align-items:center; justify-content:center; text-align:center; padding:48px; background:radial-gradient(circle at center, rgba(6,24,18,.35), rgba(3,10,8,.72)); }
+  .brand-pill { display:inline-flex; align-items:center; gap:8px; padding:6px 16px; border-radius:999px; background:rgba(22,163,74,.2); border:1px solid rgba(34,197,94,.45); color:#bbf7d0; font-size:14px; font-weight:600; letter-spacing:.04em; margin-bottom:20px; text-transform:uppercase; }
+  .card-overlay h1 { font-size:clamp(28px,4vw,56px); line-height:1.15; font-weight:800; max-width:900px; text-shadow:0 6px 24px rgba(0,0,0,.55); }
+  .card-overlay p { margin-top:16px; font-size:clamp(15px,1.7vw,22px); color:#cbd5e1; max-width:720px; line-height:1.5; }
+  .scene-tag { position:absolute; top:18px; left:20px; z-index:5; display:flex; align-items:center; gap:8px; background:rgba(6,16,12,.84); backdrop-filter:blur(8px); border:1px solid rgba(34,197,94,.38); padding:6px 14px; border-radius:999px; font-size:13px; font-weight:600; color:#e2e8f0; }
+  .scene-dot { width:8px; height:8px; border-radius:50%; background:var(--accent-hi); box-shadow:0 0 8px var(--accent-hi); }
+  .subtitle-bar { position:absolute; left:50%; bottom:24px; z-index:5; transform:translateX(-50%); width:min(86%, 980px); background:rgba(5,12,10,.88); backdrop-filter:blur(10px); border:1px solid rgba(255,255,255,.14); border-radius:12px; padding:12px 22px; text-align:center; font-size:clamp(14px,1.55vw,20px); line-height:1.45; font-weight:500; color:#f8fafc; box-shadow:0 10px 30px rgba(0,0,0,.45); }
+  .progress { position:absolute; left:0; right:0; bottom:0; z-index:5; height:4px; background:rgba(255,255,255,.1); }
+  .progress-fill { height:100%; width:0; background:linear-gradient(90deg,var(--accent),#4ade80); transition:width .2s linear; }
+  .controls { width:min(1280px, 96vw); display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:10px; background:var(--panel); padding:10px 14px; border-radius:12px; border:1px solid rgba(255,255,255,.08); }
+  .btn-row { display:flex; align-items:center; gap:8px; flex-wrap:wrap; }
+  button { background:rgba(255,255,255,.07); color:var(--text); border:1px solid rgba(255,255,255,.12); border-radius:8px; padding:7px 13px; font-size:13px; font-weight:600; cursor:pointer; }
+  button:hover { background:rgba(34,197,94,.2); border-color:rgba(34,197,94,.45); }
+  button.primary { background:var(--accent); border-color:var(--accent-hi); }
+  .time { font-variant-numeric:tabular-nums; color:var(--muted); font-size:13px; }
+  .thumbs { width:min(1280px, 96vw); display:flex; gap:6px; overflow-x:auto; padding-bottom:2px; }
+  .thumb { flex:1 0 110px; font-size:11px; text-align:left; padding:6px 8px; border-radius:8px; background:rgba(255,255,255,.04); border:1px solid rgba(255,255,255,.08); color:#cbd5e1; cursor:pointer; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .thumb.active { background:rgba(22,163,74,.25); border-color:var(--accent-hi); color:#fff; }
+  .voice-note { font-size:12px; color:#94a3b8; }
+</style>
+</head>
+<body>
+  <div class="stage-wrap" id="stage">
+    <div id="slides"></div>
+    <div class="scene-tag"><span class="scene-dot"></span><span id="sceneLabel">Cảnh 0 · Intro</span></div>
+    <div class="subtitle-bar" id="subtitleBox"></div>
+    <div class="progress"><div class="progress-fill" id="progressFill"></div></div>
+  </div>
+  <div class="controls">
+    <div class="btn-row">
+      <button id="prevBtn">← Trước</button>
+      <button id="playBtn" class="primary">▶ Phát</button>
+      <button id="nextBtn">Tiếp →</button>
+      <button id="ttsBtn" title="Bật hoặc tắt giọng đọc tiếng Việt">🔊 Giọng đọc: Bật (Tiếng Việt)</button>
+      <button id="fsBtn">⛶ Toàn màn hình (F)</button>
+    </div>
+    <div class="btn-row">
+      <span class="voice-note">Phím tắt: Space = Phát/Dừng · ←/→ = Đổi cảnh · F = Toàn màn hình</span>
+      <span class="time" id="timeInfo">00:00 / 03:15</span>
+    </div>
+  </div>
+  <div class="thumbs" id="thumbs"></div>
+
+<script>
+(() => {
+  const SCENES = [
+    {
+      label: "0. Intro",
+      dur: 15,
+      audio: "assets/audio/scene_00.mp3",
+      type: "overlay",
+      img: "assets/intro_thumbnail.jpg",
+      pill: "TanBao AgTech · Video Hướng Dẫn",
+      title: "Hướng dẫn sử dụng Cổng Giám Sát Dữ Liệu",
+      desc: "Theo dõi trạm cảm biến, dự báo thời tiết 1h/6h & cài đặt cảnh báo email trên máy tính và điện thoại.",
+      subs: [
+        "Xin chào anh chị. Đây là hướng dẫn sử dụng Cổng Giám Sát Dữ Liệu Thời Tiết & Cảm Biến của TanBao AgTech.",
+        "Nền tảng giúp theo dõi thiết bị, dự báo thời tiết và nhận cảnh báo email mọi lúc trên máy tính & điện thoại.",
+      ],
+    },
+    {
+      label: "1. Đăng nhập",
+      dur: 25,
+      audio: "assets/audio/scene_01.mp3",
+      type: "shot",
+      img: "assets/scene_01_login.png",
+      subs: [
+        "Sau khi được cấp quyền, anh chị nhận email kích hoạt có hiệu lực 24 giờ kèm mật khẩu đăng nhập ban đầu.",
+        "Hãy bấm kích hoạt, đăng nhập tại đường dẫn riêng được cấp và đổi mật khẩu cá nhân ngay ở lần đầu sử dụng.",
+      ],
+    },
+    {
+      label: "2. Header & Bản đồ",
+      dur: 25,
+      audio: "assets/audio/scene_02.mp3",
+      type: "shot",
+      img: "assets/scene_02_header_map.png",
+      subs: [
+        "Trên thanh điều khiển 2 tầng, anh chị kiểm tra trạng thái ON · Active, mã thiết bị ID và đồng hồ giờ Việt Nam UTC+7.",
+        "Anh chị có thể chuyển nền Sáng / Tối nhanh chóng. Bên dưới là bản đồ vệ tinh GPS hiển thị chính xác vị trí trạm.",
+      ],
+    },
+    {
+      label: "3. Bảng & Đồ thị",
+      dur: 30,
+      audio: "assets/audio/scene_03.mp3",
+      type: "shot",
+      img: "assets/scene_03_device_table_chart.png",
+      subs: [
+        "Các thông số được chia gọn 5 mục mỗi trang: Nhiệt độ, Độ ẩm, Lượng mưa, Lượng mưa tích lũy, Hướng gió...",
+        "Mỗi thông số gồm 1 bảng dữ liệu (lọc theo ngày, sắp xếp cột) và 1 đồ thị tương tác lọc nhanh 1 ngày, 7 ngày hoặc 1 tháng.",
+      ],
+    },
+    {
+      label: "4. Phóng to đồ thị",
+      dur: 20,
+      audio: "assets/audio/scene_04.mp3",
+      type: "shot",
+      img: "assets/scene_04_chart_lightbox.png",
+      subs: [
+        "Bấm nút \"Phóng to\" để mở cửa sổ đồ thị lớn toàn màn hình khi cần phân tích chi tiết diễn biến theo thời gian.",
+        "Rê chuột dọc đường biểu diễn để xem số liệu từng mốc giờ cùng các đường chuẩn Min, Avg và Max.",
+      ],
+    },
+    {
+      label: "5. Ngưỡng email",
+      dur: 25,
+      audio: "assets/audio/scene_05.mp3",
+      type: "shot",
+      img: "assets/scene_05_email_thresholds.png",
+      subs: [
+        "Bấm \"Ngưỡng email\" trên thanh tiêu đề để tự cài đặt giới hạn an toàn Min / Max cho từng thiết bị và thông số.",
+        "Khi giá trị đo vượt ngưỡng đã lưu, hệ thống sẽ tự động gửi email cảnh báo trực tiếp tới hộp thư của anh chị.",
+      ],
+    },
+    {
+      label: "6. Dự báo 1h/6h",
+      dur: 25,
+      audio: "assets/audio/scene_06.mp3",
+      type: "shot",
+      img: "assets/scene_06_forecast_rain.png",
+      subs: [
+        "Tại trang Dự báo thời tiết, bảng gồm 4 cột gọn gàng: Thời gian (UTC+7), Thời tiết, Thông số đang xem và Đơn vị.",
+        "Badge 1h xám là dự báo từng giờ; badge 6h xanh lá là tổng lượng mưa và trạng thái cho khung 6 giờ tiếp theo.",
+      ],
+    },
+    {
+      label: "7. Tổng hợp & So sánh",
+      dur: 15,
+      audio: "assets/audio/scene_07.mp3",
+      type: "shot",
+      img: "assets/scene_07_guide_or_compare.png",
+      subs: [
+        "Bấm nút \"Hướng dẫn\" bất cứ lúc nào để xem lại thao tác. Trang tổng hợp hỗ trợ đối chiếu Thiết bị ↔ Dự báo & xuất Excel.",
+      ],
+    },
+    {
+      label: "8. Mobile",
+      dur: 10,
+      audio: "assets/audio/scene_08.mp3",
+      type: "mobile",
+      img: "assets/scene_08_mobile.png",
+      subs: [
+        "Trên điện thoại, giao diện tự xếp gọn: chạm giữ xem số liệu và chụm hai ngón tay để phóng to đồ thị ngay tại vườn.",
+      ],
+    },
+    {
+      label: "9. Kết thúc",
+      dur: 10,
+      audio: "assets/audio/scene_09.mp3",
+      type: "overlay",
+      img: "assets/outro_card.jpg",
+      pill: "TanBao AgTech",
+      title: "Cảm ơn anh chị đã theo dõi",
+      desc: "Liên hệ bộ phận kỹ thuật TanBao AgTech nếu cần hỗ trợ cấp quyền hoặc cài đặt cảnh báo email.",
+      subs: [
+        "Chúc anh chị vận hành hiệu quả cùng TanBao AgTech! Liên hệ bộ phận kỹ thuật nếu cần hỗ trợ cấp quyền.",
+      ],
+    },
+  ];
+
+  const slidesEl = document.getElementById("slides");
+  const thumbsEl = document.getElementById("thumbs");
+  SCENES.forEach((s, i) => {
+    const div = document.createElement("div");
+    div.className = "slide" + (i === 0 ? " active" : "");
+    if (s.type === "overlay") {
+      div.innerHTML = `<img class="bg kb" src="${s.img}" alt=""><div class="card-overlay"><div class="brand-pill">${s.pill}</div><h1>${s.title}</h1><p>${s.desc}</p></div>`;
+    } else if (s.type === "mobile") {
+      div.innerHTML = `<img class="bg" src="assets/intro_thumbnail.jpg" alt="" style="filter:blur(10px) brightness(.45)"><div class="mobile-frame"><img src="${s.img}" alt=""></div>`;
+    } else {
+      div.innerHTML = `<img class="shot kb" src="${s.img}" alt="">`;
+    }
+    slidesEl.appendChild(div);
+
+    const tb = document.createElement("button");
+    tb.className = "thumb" + (i === 0 ? " active" : "");
+    tb.textContent = s.label;
+    tb.addEventListener("click", () => { elapsed = starts[i]; lastIdx = -1; render(); });
+    thumbsEl.appendChild(tb);
+  });
+
+  const fmt = (sec) => {
+    const s = Math.max(0, Math.floor(sec));
+    return `${String(Math.floor(s / 60)).padStart(2, "0")}:${String(s % 60).padStart(2, "0")}`;
+  };
+
+  const audio = new Audio();
+  audio.preload = "auto";
+  let curIdx = 0, localSec = 0, playing = false, voiceOn = true, advanceTimer = null, pollTimer = null, lastTick = 0;
+
+  function activeSceneDur(i) {
+    return (i === curIdx && isFinite(audio.duration) && audio.duration > 0) ? audio.duration : SCENES[i].dur;
+  }
+
+  function totalElapsed() {
+    let sum = 0;
+    for (let i = 0; i < curIdx; i++) sum += SCENES[i].dur;
+    return sum + Math.min(localSec, activeSceneDur(curIdx));
+  }
+
+  function updateUI() {
+    const sc = SCENES[curIdx];
+    const dur = activeSceneDur(curIdx);
+    const subIdx = Math.min(sc.subs.length - 1, Math.floor((localSec / Math.max(1, dur)) * sc.subs.length));
+    document.getElementById("sceneLabel").textContent = `Cảnh ${sc.label}`;
+    document.getElementById("subtitleBox").textContent = sc.subs[subIdx];
+    Array.from(slidesEl.children).forEach((el, i) => el.classList.toggle("active", i === curIdx));
+    Array.from(thumbsEl.children).forEach((el, i) => el.classList.toggle("active", i === curIdx));
+    const total = SCENES.reduce((a, s, i) => a + (i === curIdx ? dur : s.dur), 0);
+    document.getElementById("progressFill").style.width = `${Math.min(100, (totalElapsed() / total) * 100)}%`;
+    document.getElementById("timeInfo").textContent = `${fmt(totalElapsed())} / ${fmt(total)}`;
+  }
+
+  function goScene(idx, autoPlayAudio) {
+    clearTimeout(advanceTimer);
+    curIdx = Math.max(0, Math.min(SCENES.length - 1, idx));
+    localSec = 0;
+    audio.pause();
+    audio.src = SCENES[curIdx].audio;
+    audio.muted = !voiceOn;
+    audio.currentTime = 0;
+    audio.load();
+    updateUI();
+    if (autoPlayAudio && playing) {
+      audio.play().catch(() => {});
+    }
+  }
+
+  audio.addEventListener("loadedmetadata", () => {
+    if (isFinite(audio.duration) && audio.duration > 0) {
+      SCENES[curIdx].dur = audio.duration;
+      updateUI();
+    }
+  });
+  audio.addEventListener("ended", () => {
+    if (!playing || !voiceOn) return;
+    if (curIdx < SCENES.length - 1) {
+      advanceTimer = setTimeout(() => goScene(curIdx + 1, true), 450);
+    } else {
+      setPlay(false);
+    }
+  });
+
+  function setPlay(next) {
+    playing = next;
+    clearTimeout(advanceTimer);
+    clearInterval(pollTimer);
+    document.getElementById("playBtn").textContent = playing ? "⏸ Tạm dừng" : "▶ Phát";
+    if (playing) {
+      if (curIdx === SCENES.length - 1 && localSec >= activeSceneDur(curIdx) - 0.1) curIdx = 0, localSec = 0;
+      if (!audio.src || !audio.src.endsWith(SCENES[curIdx].audio)) {
+        audio.src = SCENES[curIdx].audio;
+        audio.load();
+      }
+      audio.muted = !voiceOn;
+      audio.play().catch(() => {});
+      lastTick = performance.now();
+      pollTimer = setInterval(() => {
+        const now = performance.now();
+        if (voiceOn && !audio.paused && isFinite(audio.currentTime)) {
+          localSec = audio.currentTime;
+        } else {
+          localSec += (now - lastTick) / 1000;
+          if (localSec >= activeSceneDur(curIdx)) {
+            if (curIdx < SCENES.length - 1) goScene(curIdx + 1, true);
+            else { localSec = activeSceneDur(curIdx); setPlay(false); }
+          }
+        }
+        lastTick = now;
+        updateUI();
+      }, 120);
+      updateUI();
+    } else {
+      audio.pause();
+    }
+  }
+
+  Array.from(thumbsEl.children).forEach((tb, i) => {
+    const clone = tb.cloneNode(true);
+    clone.addEventListener("click", () => goScene(i, playing));
+    tb.replaceWith(clone);
+  });
+
+  document.getElementById("playBtn").addEventListener("click", () => setPlay(!playing));
+  document.getElementById("prevBtn").addEventListener("click", () => goScene(curIdx - 1, playing));
+  document.getElementById("nextBtn").addEventListener("click", () => goScene(curIdx + 1, playing));
+  document.getElementById("ttsBtn").addEventListener("click", (e) => {
+    voiceOn = !voiceOn;
+    audio.muted = !voiceOn;
+    e.currentTarget.textContent = voiceOn ? "🔊 Giọng đọc: Bật (Tiếng Việt)" : "🔇 Giọng đọc: Tắt";
+  });
+  document.getElementById("fsBtn").addEventListener("click", () => {
+    const st = document.getElementById("stage");
+    if (!document.fullscreenElement) st.requestFullscreen?.();
+    else document.exitFullscreen?.();
+  });
+  document.addEventListener("keydown", (e) => {
+    if (e.code === "Space") { e.preventDefault(); setPlay(!playing); }
+    else if (e.code === "ArrowRight") goScene(curIdx + 1, playing);
+    else if (e.code === "ArrowLeft") goScene(curIdx - 1, playing);
+    else if (e.key === "f" || e.key === "F") document.getElementById("fsBtn").click();
+  });
+
+  audio.src = SCENES[0].audio;
+  updateUI();
+})();
+</script>
+</body>
+</html>

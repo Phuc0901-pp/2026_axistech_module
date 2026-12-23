@@ -386,3 +386,104 @@ func TestGUT100_TableSortingServerAndClient(t *testing.T) {
 		t.Fatal("missing ERPTableSort in icons.js or .sortable-th in app.css")
 	}
 }
+
+func TestGUT104_CompareNonFutureWindowAndRainfallOnlyBadges(t *testing.T) {
+	_, store, router := newGovWaveTestEnv(t)
+	pid := store.GetProjects()[0].ID
+	devID := store.GetDevices(pid)[0].ID
+
+	nowHour := time.Now().UTC().Truncate(time.Hour)
+	prevHour := nowHour.Add(-time.Hour)
+	nextHour := nowHour.Add(time.Hour)
+	vPrevDev, vM11, vEarlyDev, vM49, vM54, vPrevFC, vNowFC, vNextFC := 28.82, 29.10, 30.30, 30.40, 30.55, 29.0, 30.5, 31.0
+	fLat, fLon := 11.69, 106.84
+	store.BulkIngestReadings(pid, []domain.TelemetryReading{
+		{DeviceID: devID, Metric: "temperature", Value: &vPrevDev, Unit: "°C", TimestampUTC: prevHour.Add(2 * time.Minute)},
+		{DeviceID: devID, Metric: "temperature", Value: &vM11, Unit: "°C", TimestampUTC: prevHour.Add(11 * time.Minute)},
+		{DeviceID: devID, Metric: "temperature", Value: &vEarlyDev, Unit: "°C", TimestampUTC: prevHour.Add(37 * time.Minute)},
+		{DeviceID: devID, Metric: "temperature", Value: &vM49, Unit: "°C", TimestampUTC: prevHour.Add(49 * time.Minute)},
+		{DeviceID: devID, Metric: "temperature", Value: &vM54, Unit: "°C", TimestampUTC: prevHour.Add(54 * time.Minute)},
+	})
+	store.SaveForecast(pid, &domain.ProjectForecastBundle{
+		ProjectID: pid,
+		MetNorway: domain.WeatherForecastReport{
+			Provider: "MET Norway",
+			Status:   "CONNECTED",
+			Location: &domain.ForecastLocation{Name: "Long Tân", Latitude: &fLat, Longitude: &fLon},
+			Steps: []domain.ForecastStep{
+				{TimeUTC: prevHour, Temperature: &vPrevFC},
+				{TimeUTC: nowHour, Temperature: &vNowFC},
+				{TimeUTC: nextHour, Temperature: &vNextFC},
+			},
+		},
+	})
+
+	catReq := httptest.NewRequest(http.MethodGet, "/api/tbsgagtech/v1/modules/catalog", nil)
+	catReq.Header.Set("X-API-Key", "gov-wave-key")
+	catRec := httptest.NewRecorder()
+	router.ServeHTTP(catRec, catReq)
+	var cat struct {
+		Devices   []struct{ Token string `json:"token"` } `json:"devices"`
+		Forecasts []struct{ Token string `json:"token"` } `json:"forecasts"`
+	}
+	_ = json.Unmarshal(catRec.Body.Bytes(), &cat)
+
+	cmpReq := httptest.NewRequest(http.MethodPost, "/api/tbsgagtech/v1/modules/composite",
+		strings.NewReader(`{"title":"CMP104","device_tokens":["`+cat.Devices[0].Token+`"],"forecast_tokens":["`+cat.Forecasts[0].Token+`"]}`))
+	cmpReq.Header.Set("X-API-Key", "gov-wave-key")
+	cmpReq.Header.Set("Content-Type", "application/json")
+	cmpRec := httptest.NewRecorder()
+	router.ServeHTTP(cmpRec, cmpReq)
+	var cmpOut struct{ Token string `json:"token"` }
+	_ = json.Unmarshal(cmpRec.Body.Bytes(), &cmpOut)
+
+	// Seed a legacy out-of-window persisted record (16:26 vs 16:00) and verify read filter drops it.
+	legacyA, legacyB := 29.92, 31.90
+	store.UpsertCompositeCompareRecords([]domain.CompositeCompareRecord{{
+		ID:              "legacy-26m",
+		ModuleToken:     cmpOut.Token,
+		SourceA:         "dev:" + cat.Devices[0].Token,
+		SourceAName:     "[TB] Legacy",
+		MetricA:         "temperature",
+		SourceB:         "fc:" + cat.Forecasts[0].Token,
+		SourceBName:     "[DB] Legacy",
+		MetricB:         "temperature",
+		DeviceTimeUTC:   prevHour.Add(26 * time.Minute).Format(time.RFC3339),
+		ForecastTimeUTC: prevHour.Format(time.RFC3339),
+		ValueA:          &legacyA,
+		ValueB:          &legacyB,
+		RecordedAtUTC:   prevHour.Add(26 * time.Minute),
+	}})
+
+	rec := httptest.NewRecorder()
+	router.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/tbsgagtech/v1/modules/composite/compare?token="+url.QueryEscape(cmpOut.Token)+"&metric=temperature&hours=24", nil))
+	var out struct {
+		Items []struct {
+			DeviceTimeUTC   string  `json:"device_time_utc"`
+			ForecastTimeUTC string  `json:"forecast_time_utc"`
+			ValueA          float64 `json:"value_a"`
+		} `json:"items"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil {
+		t.Fatalf("unmarshal compare: %v", err)
+	}
+	got := make(map[string]float64, len(out.Items))
+	for _, it := range out.Items {
+		got[it.ForecastTimeUTC] = it.ValueA
+	}
+	if len(out.Items) != 2 || got[prevHour.Format(time.RFC3339)] != vPrevDev || got[nowHour.Format(time.RFC3339)] != vM54 {
+		t.Fatalf("expected only prevHour+2m->prevHour and prevHour+54m->nowHour (XX:11..XX:49 excluded), got %+v", out.Items)
+	}
+
+	for _, jsPath := range []string{"/js/module-view.js", "/js/app.js"} {
+		r := httptest.NewRecorder()
+		router.ServeHTTP(r, httptest.NewRequest(http.MethodGet, jsPath, nil))
+		body := r.Body.String()
+		if !strings.Contains(body, `=== "precipitation_1h"`) {
+			t.Fatalf("%s must gate 1h/6h interval badge strictly on precipitation_1h", jsPath)
+		}
+		if !strings.Contains(body, `/^(19|20)\d{2}-\d{2}-\d{2}$/`) {
+			t.Fatalf("%s must guard date search against partial years while typing", jsPath)
+		}
+	}
+}

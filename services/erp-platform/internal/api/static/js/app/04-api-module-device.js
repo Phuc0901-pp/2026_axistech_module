@@ -292,6 +292,16 @@
           v: Number(fm.pick(s)),
           step: s,
         }));
+      const dInputEl = $("apiModuleDateSearch");
+      if (dInputEl && rawFcPoints.length) {
+        const ymds = rawFcPoints.map((p) => {
+          const ms = parseTimestampMs(p.ts);
+          if (!isFinite(ms)) return "";
+          const vn = new Date(ms + 7 * 3600000);
+          return `${vn.getUTCFullYear()}-${String(vn.getUTCMonth() + 1).padStart(2, "0")}-${String(vn.getUTCDate()).padStart(2, "0")}`;
+        }).filter(Boolean).sort();
+        if (ymds.length) { dInputEl.min = ymds[0]; dInputEl.max = ymds[ymds.length - 1]; }
+      }
       const fcPoints = filterPointsByVnDate(rawFcPoints, state.apiModuleDate);
       syncTableDateHint("apiModuleDateHint", "apiModuleDateClearBtn", "apiModuleDateSearch", state.apiModuleDate, fcPoints.length);
 
@@ -351,9 +361,11 @@
       $("apiModuleTableBody").innerHTML = pageRows.map((pt) => {
         const st = pt.step;
         const is6h = (st.interval_hours || 1) >= 6;
-        const intervalBadge = is6h
-          ? `<span class="badge badge-ok" style="margin-left:6px;font-size:0.68rem;padding:1px 6px;">6h</span>`
-          : `<span class="badge" style="margin-left:6px;font-size:0.68rem;padding:1px 6px;background:rgba(148,163,184,0.16);color:#94a3b8;border:1px solid rgba(148,163,184,0.35);">1h</span>`;
+        const intervalBadge = state.apiModuleForecastMetric === "precipitation_1h"
+          ? (is6h
+            ? `<span class="badge badge-ok" style="margin-left:6px;font-size:0.68rem;padding:1px 6px;">6h</span>`
+            : `<span class="badge" style="margin-left:6px;font-size:0.68rem;padding:1px 6px;background:rgba(148,163,184,0.16);color:#94a3b8;border:1px solid rgba(148,163,184,0.35);">1h</span>`)
+          : "";
         return `<tr data-row-key="${escapeHtml(pt.ts || pt.t || "")}">
           <td data-label="Thời gian (UTC+7)" class="tabular-nums">${escapeHtml(formatTableDateTime(pt.ts || pt.t, pt.t || "-"))}${intervalBadge}</td>
           <td data-label="Thời tiết">${window.ERPIcons.weatherSymbolBadgeHtml(st.symbol)}</td>

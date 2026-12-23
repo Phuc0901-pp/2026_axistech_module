@@ -84,15 +84,20 @@
   }
 
   if ($("standaloneDateSearch")) {
-    $("standaloneDateSearch").addEventListener("change", (e) => {
-      state.filterDate = String(e.target.value || "").trim();
+    const applyStandaloneDate = (e) => {
+      const val = String(e.target.value || "").trim();
+      if (val !== "" && !/^(19|20)\d{2}-\d{2}-\d{2}$/.test(val)) return;
+      if (state.filterDate === val && e.type === "input") return;
+      state.filterDate = val;
       state.page = 1;
       if (state.data) {
         const activeKind = state.mode === "composite" ? (state.activeCompositeItem?.kind || "devices") : state.mode;
         if (activeKind === "devices") renderDeviceView(state.data);
         else renderForecastView(state.data);
       }
-    });
+    };
+    $("standaloneDateSearch").addEventListener("input", applyStandaloneDate);
+    $("standaloneDateSearch").addEventListener("change", applyStandaloneDate);
   }
 
   if ($("standaloneDateClearBtn")) {
