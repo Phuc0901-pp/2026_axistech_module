@@ -338,7 +338,7 @@
         : "Không có bản ghi dự báo cho thông số này";
 
       const fHdr = (lbl, k, t) => window.ERPTableSort ? window.ERPTableSort.headerHtml(lbl, k, state.apiModuleSortKey, state.apiModuleSortDir, t) : `<th>${escapeHtml(lbl)}</th>`;
-      $("apiModuleTableHead").innerHTML = `<tr>${fHdr("Thời gian (UTC+7)", "time")}${fHdr("Thời tiết", "weather", "Trạng thái thời tiết tổng hợp")}${fHdr(fm.title, "value", fm.tooltip)}<th data-no-sort="1">Đơn vị</th>${fHdr("Lượng mưa (1 giờ)", "rain", "Lượng mưa trong 1 giờ")}${fHdr("Tốc độ gió TB", "wind", "Tốc độ gió trung bình")}</tr>`;
+      $("apiModuleTableHead").innerHTML = `<tr>${fHdr("Thời gian (UTC+7)", "time")}${fHdr("Thời tiết", "weather", "Trạng thái thời tiết tổng hợp")}${fHdr(fm.title, "value", fm.tooltip)}<th data-no-sort="1">Đơn vị</th></tr>`;
       $("apiModuleTableHead").querySelectorAll("th[data-sort-key]").forEach((th) => {
         th.addEventListener("click", () => {
           const k = th.dataset.sortKey;
@@ -351,20 +351,16 @@
       $("apiModuleTableBody").innerHTML = pageRows.map((pt) => {
         const st = pt.step;
         const is6h = (st.interval_hours || 1) >= 6;
-        const badge6h = is6h ? `<span class="badge badge-ok" style="margin-left:6px;font-size:0.68rem;padding:1px 6px;">6h</span>` : "";
-        const rainStr = st.precipitation_1h != null
-          ? `${Number(st.precipitation_1h).toFixed(1)} mm`
-          : (is6h && st.precipitation_6h != null ? `${Number(st.precipitation_6h).toFixed(1)} mm (6h)` : "-");
-        const windStr = st.wind_speed != null ? `${Number(st.wind_speed).toFixed(1)} km/h` : "-";
+        const intervalBadge = is6h
+          ? `<span class="badge badge-ok" style="margin-left:6px;font-size:0.68rem;padding:1px 6px;">6h</span>`
+          : `<span class="badge" style="margin-left:6px;font-size:0.68rem;padding:1px 6px;background:rgba(148,163,184,0.16);color:#94a3b8;border:1px solid rgba(148,163,184,0.35);">1h</span>`;
         return `<tr data-row-key="${escapeHtml(pt.ts || pt.t || "")}">
-          <td data-label="Thời gian (UTC+7)" class="tabular-nums">${escapeHtml(formatTableDateTime(pt.ts || pt.t, pt.t || "-"))}${badge6h}</td>
+          <td data-label="Thời gian (UTC+7)" class="tabular-nums">${escapeHtml(formatTableDateTime(pt.ts || pt.t, pt.t || "-"))}${intervalBadge}</td>
           <td data-label="Thời tiết">${window.ERPIcons.weatherSymbolBadgeHtml(st.symbol)}</td>
           <td data-label="${escapeHtml(fm.title)}"><strong>${pt.v.toFixed(1)}</strong></td>
           <td data-label="Đơn vị">${escapeHtml(fm.unit)}</td>
-          <td data-label="Lượng mưa (1 giờ)">${escapeHtml(rainStr)}</td>
-          <td data-label="Tốc độ gió TB">${escapeHtml(windStr)}</td>
         </tr>`;
-      }).join("") || `<tr><td colspan="6">${emptyFcRow}</td></tr>`;
+      }).join("") || `<tr><td colspan="4">${emptyFcRow}</td></tr>`;
       window.ERPCellMotion?.apply($("apiModuleTableBody"), `apimod:fc:${state.projectId}:${state.apiModuleForecastMetric}`);
 
       const chartPts = fcPoints.slice(-400).map((p) => ({ t: p.t.slice(-5), ts: p.ts, v: p.v }));

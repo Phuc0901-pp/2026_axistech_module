@@ -200,10 +200,13 @@ func NewRouterWithOptions(h *Handler, log *slog.Logger, opts RouterSecurityOptio
 		}
 	}
 
+	metrics := newMetricsRegistry()
+	opts.metrics = metrics
 	mux := http.NewServeMux()
 
 	mux.HandleFunc("GET /health/live", h.HealthLive)
 	mux.HandleFunc("GET /health/ready", h.HealthReady)
+	mux.HandleFunc("GET /metrics", h.metricsHandler(metrics, opts.APIKey, opts.SessionClaimsResolver))
 	mux.HandleFunc("GET /api/erp/v1/version", func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Cache-Control", "no-store, no-cache, must-revalidate")
 		w.Header().Set("Pragma", "no-cache")

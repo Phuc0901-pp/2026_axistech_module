@@ -127,7 +127,7 @@ func TestGUT056_VietnameseMetricLocalizationAndTooltips(t *testing.T) {
 		"Bức xạ mặt trời",
 		"Chỉ số UV",
 		"Lượng mưa tích lũy",
-		"Lượng mưa 24 giờ qua",
+		"Lượng mưa",
 		"Mức pin",
 		"Cường độ tín hiệu (RSSI)",
 	}
@@ -150,7 +150,7 @@ func TestGUT056_VietnameseMetricLocalizationAndTooltips(t *testing.T) {
 
 	modJsRec := httptest.NewRecorder()
 	router.ServeHTTP(modJsRec, httptest.NewRequest(http.MethodGet, "/js/module-view.js", nil))
-	for _, fcTok := range []string{"Nhiệt độ cảm nhận", "Lượng mưa (1 giờ)", "Độ che phủ mây"} {
+	for _, fcTok := range []string{"Nhiệt độ cảm nhận", "Lượng mưa", "Độ che phủ mây"} {
 		if !strings.Contains(modJsRec.Body.String(), fcTok) {
 			t.Fatalf("module-view.js missing Vietnamese forecast metric label %q", fcTok)
 		}
@@ -635,7 +635,7 @@ func TestGUT066_MobileStackedCardsMarkupAndDataLabels(t *testing.T) {
 	modJSRec := httptest.NewRecorder()
 	router.ServeHTTP(modJSRec, httptest.NewRequest(http.MethodGet, "/js/module-view.js", nil))
 	modJS := modJSRec.Body.String()
-	for _, lbl := range []string{`data-label="Thời gian (UTC+7)"`, `data-label="Độ sâu"`, `data-label="Tốc độ gió TB"`} {
+	for _, lbl := range []string{`data-label="Thời gian (UTC+7)"`, `data-label="Độ sâu"`, `data-label="Thời tiết"`, `data-label="Đơn vị"`} {
 		if !strings.Contains(modJS, lbl) {
 			t.Fatalf("module-view.js missing %s", lbl)
 		}

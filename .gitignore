@@ -7,6 +7,7 @@ deploy/.env.prod
 
 # Runtime persisted state & databases
 data/
+backups/
 *.db
 *.sqlite3
 

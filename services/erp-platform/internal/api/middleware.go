@@ -35,6 +35,7 @@ type RouterSecurityOptions struct {
 	SessionVerifier       func(*http.Request) bool
 	SessionClaimsResolver func(*http.Request) (*security.SessionClaims, bool)
 	EmbedAllowedOrigins   string
+	metrics               *metricsRegistry
 }
 
 func isEmbeddableModulePage(method, reqPath string) bool {
@@ -324,6 +325,35 @@ func (rc *responseCapture) Write(p []byte) (int, error) {
 	return rc.ResponseWriter.Write(p)
 }
 
+type metricsStatusWriter struct {
+	http.ResponseWriter
+	status int
+}
+
+func (sw *metricsStatusWriter) WriteHeader(code int) {
+	if sw.status == 0 {
+		sw.status = code
+	}
+	sw.ResponseWriter.WriteHeader(code)
+}
+
+func (sw *metricsStatusWriter) Write(p []byte) (int, error) {
+	if sw.status == 0 {
+		sw.status = http.StatusOK
+	}
+	return sw.ResponseWriter.Write(p)
+}
+
+func (sw *metricsStatusWriter) Flush() {
+	if fl, ok := sw.ResponseWriter.(http.Flusher); ok {
+		fl.Flush()
+	}
+}
+
+func (sw *metricsStatusWriter) Unwrap() http.ResponseWriter {
+	return sw.ResponseWriter
+}
+
 // SecurityAndCorrelationMiddleware enforces ISO 27001 headers, sliding-window rate limiting, optional API-key/session AuthN/AuthZ/CSRF, idempotency replay, and panic recovery.
 func SecurityAndCorrelationMiddleware(log *slog.Logger, next http.Handler, opts ...RouterSecurityOptions) http.Handler {
 	var cfg RouterSecurityOptions
@@ -334,6 +364,13 @@ func SecurityAndCorrelationMiddleware(log *slog.Logger, next http.Handler, opts 
 	idemCache := newIdempotencyCache(256, 5*time.Minute)
 
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		start := time.Now()
+		sw := &metricsStatusWriter{ResponseWriter: w}
+		w = sw
+		defer func() {
+			cfg.metrics.observeHTTP(r.Method, sw.status, time.Since(start))
+		}()
+
 		cid := r.Header.Get("X-Correlation-ID")
 		if cid == "" {
 			cid = generateID()
@@ -389,6 +426,7 @@ func SecurityAndCorrelationMiddleware(log *slog.Logger, next http.Handler, opts 
 				r.URL.Path == "/api/tbsgagtech/v1/modules/auth/change-password" ||
 				r.URL.Path == "/api/tbsgagtech/v1/modules/users/register") {
 				if !limiter.allowWithLimit("login:"+clientIP(r), 15) {
+					cfg.metrics.incRateLimitRejected()
 					w.Header().Set("Retry-After", "60")
 					WriteProblemJSON(w, http.StatusTooManyRequests, "RATE_LIMIT_EXCEEDED", "Login rate limit exceeded", cid)
 					return
@@ -397,6 +435,7 @@ func SecurityAndCorrelationMiddleware(log *slog.Logger, next http.Handler, opts 
 
 			subject, limit := rateLimitSubject(r, claims, apiKeyValid, limiter.maxRPM)
 			if !limiter.allowWithLimit(subject, limit) {
+				cfg.metrics.incRateLimitRejected()
 				w.Header().Set("Retry-After", "60")
 				WriteProblemJSON(w, http.StatusTooManyRequests, "RATE_LIMIT_EXCEEDED", "API rate limit exceeded", cid)
 				return

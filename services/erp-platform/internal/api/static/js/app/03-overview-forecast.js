@@ -225,13 +225,15 @@
     const fcSlice = fcStepsAll.slice((safeFcPage - 1) * PAGE_SIZE, safeFcPage * PAGE_SIZE);
     $("forecastStepsBody").innerHTML = fcSlice.map((s) => {
       const is6h = (s.interval_hours || 1) >= 6;
-      const badge6h = is6h ? `<span class="badge badge-ok" style="margin-left:6px;font-size:0.68rem;padding:1px 6px;">6h</span>` : "";
+      const intervalBadge = is6h
+        ? `<span class="badge badge-ok" style="margin-left:6px;font-size:0.68rem;padding:1px 6px;">6h</span>`
+        : `<span class="badge" style="margin-left:6px;font-size:0.68rem;padding:1px 6px;background:rgba(148,163,184,0.16);color:#94a3b8;border:1px solid rgba(148,163,184,0.35);">1h</span>`;
       const rainCell = s.precipitation_1h != null
         ? f(s.precipitation_1h)
         : (is6h && s.precipitation_6h != null ? `${f(s.precipitation_6h)} (6h)` : "-");
       return `
       <tr class="tabular-nums">
-        <td data-label="Time (UTC+7)">${escapeHtml(formatTableDateTime(s.time_utc || s.time_local, "-"))}${badge6h}</td>
+        <td data-label="Time (UTC+7)">${escapeHtml(formatTableDateTime(s.time_utc || s.time_local, "-"))}${intervalBadge}</td>
         <td data-label="Temp (°C)">${escapeHtml(f(s.temperature))}</td>
         <td data-label="Feels (°C)">${escapeHtml(f(s.feels_like))}</td>
         <td data-label="RH (%)">${escapeHtml(f(s.humidity))}</td>
@@ -293,14 +295,14 @@
       },
       {
         id: "fc_rain",
-        title: "Lượng mưa (1 giờ)",
-        subtitle: "Lượng mưa dự báo trong 1 giờ phục vụ kế hoạch phun",
+        title: "Lượng mưa",
+        subtitle: "Lượng mưa dự báo phục vụ kế hoạch phun",
         unit: "mm",
         icon: "cloud-rain",
         accentColor: "#0ea5e9",
         chartType: "bar",
         badgeHtml: curSymbolHtml,
-        series: [{ label: "Lượng mưa (1 giờ)", unit: "mm", color: "#0ea5e9", points: fcPts((s) => s.precipitation_1h ?? ((s.interval_hours || 1) >= 6 ? s.precipitation_6h : null) ?? 0) }],
+        series: [{ label: "Lượng mưa", unit: "mm", color: "#0ea5e9", points: fcPts((s) => s.precipitation_1h ?? ((s.interval_hours || 1) >= 6 ? s.precipitation_6h : null) ?? 0) }],
       },
       {
         id: "fc_rh",
@@ -444,7 +446,7 @@
     { key: "temperature", title: "Nhiệt độ không khí", tooltip: "Nhiệt độ môi trường không khí", unit: "°C", color: "#38bdf8", chartType: "line", pick: (s) => s.temperature },
     { key: "feels_like", title: "Nhiệt độ cảm nhận", tooltip: "Nhiệt độ cảm nhận thực tế", unit: "°C", color: "#f59e0b", chartType: "line", pick: (s) => s.feels_like },
     { key: "dew_point", title: "Điểm sương", tooltip: "Nhiệt độ điểm sương", unit: "°C", color: "#22c55e", chartType: "line", pick: (s) => s.dew_point },
-    { key: "precipitation_1h", title: "Lượng mưa (1 giờ)", tooltip: "Lượng mưa trong 1 giờ", unit: "mm", color: "#0ea5e9", chartType: "bar", pick: (s) => s.precipitation_1h ?? s.precipitation_6h },
+    { key: "precipitation_1h", title: "Lượng mưa", tooltip: "Lượng mưa dự báo", unit: "mm", color: "#0ea5e9", chartType: "bar", pick: (s) => s.precipitation_1h ?? ((s.interval_hours || 1) >= 6 ? s.precipitation_6h : null) },
     { key: "humidity", title: "Độ ẩm tương đối", tooltip: "Độ ẩm không khí tương đối", unit: "%", color: "#14b8a6", chartType: "line", pick: (s) => s.humidity },
     { key: "wind_speed", title: "Tốc độ gió TB", tooltip: "Tốc độ gió trung bình", unit: "km/h", color: "#a78bfa", chartType: "line", pick: (s) => s.wind_speed },
     { key: "pressure", title: "Áp suất khí quyển", tooltip: "Áp suất khí quyển tại trạm", unit: "hPa", color: "#60a5fa", chartType: "line", pick: (s) => s.pressure },

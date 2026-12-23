@@ -1,0 +1,388 @@
+package api
+
+import (
+	"bytes"
+	"encoding/json"
+	"io/fs"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/tanbaocorp/axisstream-erp/internal/domain"
+)
+
+func TestGUT097_DeviceTableMinutePaginationAndCompareHistoryPersistence(t *testing.T) {
+	_, store, router := newGovWaveTestEnv(t)
+	pid := store.GetProjects()[0].ID
+	devID := store.GetDevices(pid)[0].ID
+
+	// 1. Seed 12 humidity readings across 6 distinct minutes (2 readings per minute, 10s apart).
+	base := time.Date(2026, 12, 21, 8, 0, 0, 0, time.UTC)
+	bulk := make([]domain.TelemetryReading, 0, 12)
+	for m := 0; m < 6; m++ {
+		for s := 0; s < 2; s++ {
+			v := 60.0 + float64(m) + float64(s)*0.5
+			bulk = append(bulk, domain.TelemetryReading{
+				DeviceID:     devID,
+				Metric:       "humidity",
+				Value:        &v,
+				Unit:         "%",
+				TimestampUTC: base.Add(time.Duration(m)*time.Minute + time.Duration(s*10)*time.Second),
+			})
+		}
+	}
+	store.BulkIngestReadings(pid, bulk)
+
+	catReq := httptest.NewRequest(http.MethodGet, "/api/tbsgagtech/v1/modules/catalog", nil)
+	catReq.Header.Set("X-API-Key", "gov-wave-key")
+	catRec := httptest.NewRecorder()
+	router.ServeHTTP(catRec, catReq)
+	var cat struct {
+		Devices   []struct{ Token string `json:"token"` } `json:"devices"`
+		Forecasts []struct{ Token string `json:"token"` } `json:"forecasts"`
+	}
+	_ = json.Unmarshal(catRec.Body.Bytes(), &cat)
+	if len(cat.Devices) == 0 || len(cat.Forecasts) == 0 {
+		t.Fatalf("expected catalog device & forecast, got %+v", cat)
+	}
+
+	devRec := httptest.NewRecorder()
+	router.ServeHTTP(devRec, httptest.NewRequest(http.MethodGet, "/api/tbsgagtech/v1/modules/devices/"+url.PathEscape(cat.Devices[0].Token)+"?metric=humidity&page=1&page_size=5&hours=720", nil))
+	if devRec.Code != http.StatusOK {
+		t.Fatalf("device module page 1 failed: %d %s", devRec.Code, devRec.Body.String())
+	}
+	var devOut struct {
+		Table struct {
+			Total int                       `json:"total"`
+			Rows  []domain.TelemetryReading `json:"rows"`
+		} `json:"table"`
+	}
+	_ = json.Unmarshal(devRec.Body.Bytes(), &devOut)
+	if devOut.Table.Total != 6 || len(devOut.Table.Rows) != 5 {
+		t.Fatalf("expected 5 minute-deduped rows on page 1 (total 6), got len=%d total=%d", len(devOut.Table.Rows), devOut.Table.Total)
+	}
+	if !devOut.Table.Rows[0].TimestampUTC.After(devOut.Table.Rows[4].TimestampUTC) {
+		t.Fatalf("expected newest-first order on page 1, got first=%s last=%s", devOut.Table.Rows[0].TimestampUTC, devOut.Table.Rows[4].TimestampUTC)
+	}
+
+	devRec2 := httptest.NewRecorder()
+	router.ServeHTTP(devRec2, httptest.NewRequest(http.MethodGet, "/api/tbsgagtech/v1/modules/devices/"+url.PathEscape(cat.Devices[0].Token)+"?metric=humidity&page=2&page_size=5&hours=720", nil))
+	var devOut2 struct {
+		Table struct {
+			Rows []domain.TelemetryReading `json:"rows"`
+		} `json:"table"`
+	}
+	_ = json.Unmarshal(devRec2.Body.Bytes(), &devOut2)
+	if len(devOut2.Table.Rows) != 1 {
+		t.Fatalf("expected 1 row on page 2, got %d", len(devOut2.Table.Rows))
+	}
+
+	// 2. Persist composite comparison history across rolling forecast updates & export ALL stored rows.
+	t1FC := time.Date(2026, 12, 21, 9, 0, 0, 0, time.UTC)
+	t2FC := time.Date(2026, 12, 21, 12, 0, 0, 0, time.UTC)
+	vT1Dev, vT2Dev := 29.5, 31.2
+	vT1FC, vT2FC := 29.0, 30.0
+	fLat, fLon := 11.69, 106.84
+	store.BulkIngestReadings(pid, []domain.TelemetryReading{
+		{DeviceID: devID, Metric: "temperature", Value: &vT1Dev, Unit: "°C", TimestampUTC: t1FC.Add(3 * time.Minute)},
+		{DeviceID: devID, Metric: "temperature", Value: &vT2Dev, Unit: "°C", TimestampUTC: t2FC.Add(2 * time.Minute)},
+	})
+	store.SaveForecast(pid, &domain.ProjectForecastBundle{
+		ProjectID: pid,
+		MetNorway: domain.WeatherForecastReport{
+			Provider: "MET Norway",
+			Status:   "CONNECTED",
+			Location: &domain.ForecastLocation{Name: "Long Tân", Latitude: &fLat, Longitude: &fLon},
+			Steps:    []domain.ForecastStep{{TimeUTC: t1FC, Temperature: &vT1FC}},
+		},
+	})
+
+	cmpReq := httptest.NewRequest(http.MethodPost, "/api/tbsgagtech/v1/modules/composite",
+		strings.NewReader(`{"title":"CMP97","device_tokens":["`+cat.Devices[0].Token+`"],"forecast_tokens":["`+cat.Forecasts[0].Token+`"]}`))
+	cmpReq.Header.Set("X-API-Key", "gov-wave-key")
+	cmpReq.Header.Set("Content-Type", "application/json")
+	cmpRec := httptest.NewRecorder()
+	router.ServeHTTP(cmpRec, cmpReq)
+	var cmpOut struct{ Token string `json:"token"` }
+	_ = json.Unmarshal(cmpRec.Body.Bytes(), &cmpOut)
+
+	// First compare persists T1 (09:00Z).
+	rec1 := httptest.NewRecorder()
+	router.ServeHTTP(rec1, httptest.NewRequest(http.MethodGet, "/api/tbsgagtech/v1/modules/composite/compare?token="+url.QueryEscape(cmpOut.Token)+"&metric=temperature&hours=720", nil))
+	if rec1.Code != http.StatusOK || !strings.Contains(rec1.Body.String(), "2026-12-21T09:00:00Z") {
+		t.Fatalf("first compare did not persist T1: %d %s", rec1.Code, rec1.Body.String())
+	}
+
+	// Replace forecast with only T2 (12:00Z); T1 must still be exported from DB history.
+	store.SaveForecast(pid, &domain.ProjectForecastBundle{
+		ProjectID: pid,
+		MetNorway: domain.WeatherForecastReport{
+			Provider: "MET Norway",
+			Status:   "CONNECTED",
+			Location: &domain.ForecastLocation{Name: "Long Tân", Latitude: &fLat, Longitude: &fLon},
+			Steps:    []domain.ForecastStep{{TimeUTC: t2FC, Temperature: &vT2FC}},
+		},
+	})
+
+	expRec := httptest.NewRecorder()
+	router.ServeHTTP(expRec, httptest.NewRequest(http.MethodGet, "/api/tbsgagtech/v1/modules/composite/compare/export.csv?token="+url.QueryEscape(cmpOut.Token)+"&metric=all&hours=720", nil))
+	csvBody := expRec.Body.String()
+	if expRec.Code != http.StatusOK || !strings.Contains(csvBody, "21/12/2026 16:00") || !strings.Contains(csvBody, "21/12/2026 19:00") {
+		t.Fatalf("expected export CSV to include both historical T1 (16:00 UTC+7) and new T2 (19:00 UTC+7), got code=%d body=%s", expRec.Code, csvBody)
+	}
+}
+
+func TestGUT098_VietnameseWindOrderAndChartTouchLightbox(t *testing.T) {
+	_, store, router := newGovWaveTestEnv(t)
+	fetch := func(p string) string {
+		r := httptest.NewRecorder()
+		router.ServeHTTP(r, httptest.NewRequest(http.MethodGet, p, nil))
+		if r.Code != http.StatusOK {
+			t.Fatalf("GET %s expected 200, got %d", p, r.Code)
+		}
+		return r.Body.String()
+	}
+
+	iconsJS := fetch("/js/icons.js")
+	for _, tok := range []string{
+		"info.labelVi",
+		"sortMetrics",
+		"rainfall_last_24hrs",
+		"rainfall_total",
+		"wind_direction",
+		"wind_gust",
+		"wind_speed",
+		"atmos_pressure",
+		"msl_pressure",
+		"dew_point",
+		"solar_radiation",
+		"uv_index",
+		"delta_t",
+		"signal_strength_dbm",
+		"battery_pct",
+	} {
+		if !strings.Contains(iconsJS, tok) {
+			t.Fatalf("icons.js missing %q", tok)
+		}
+	}
+
+	chartsJS := fetch("/js/charts.js")
+	if strings.Contains(chartsJS, "color:${theme.accent}") {
+		t.Fatal("charts.js still has undefined theme.accent in hover tooltip")
+	}
+	for _, tok := range []string{"ev.touches.length === 2", "isTouchScrubbing", "Math.min(620"} {
+		if !strings.Contains(chartsJS, tok) {
+			t.Fatalf("charts.js missing %q", tok)
+		}
+	}
+
+	chartsCSS := fetch("/css/charts-interactive.css")
+	for _, tok := range []string{"width: min(1440px, 95vw);", "touch-action: none;"} {
+		if !strings.Contains(chartsCSS, tok) {
+			t.Fatalf("charts-interactive.css missing %q", tok)
+		}
+	}
+
+	// Verify backend returns available_metrics in canonical 3-page order.
+	pid := store.GetProjects()[0].ID
+	devID := store.GetDevices(pid)[0].ID
+	ts := time.Now().UTC().Add(-5 * time.Minute)
+	v := 10.0
+	store.BulkIngestReadings(pid, []domain.TelemetryReading{
+		{DeviceID: devID, Metric: "battery_pct", Value: &v, Unit: "%", TimestampUTC: ts},
+		{DeviceID: devID, Metric: "temperature", Value: &v, Unit: "°C", TimestampUTC: ts},
+		{DeviceID: devID, Metric: "wind_direction", Value: &v, Unit: "deg", TimestampUTC: ts},
+		{DeviceID: devID, Metric: "humidity", Value: &v, Unit: "%", TimestampUTC: ts},
+	})
+	catReq := httptest.NewRequest(http.MethodGet, "/api/tbsgagtech/v1/modules/catalog", nil)
+	catReq.Header.Set("X-API-Key", "gov-wave-key")
+	catRec := httptest.NewRecorder()
+	router.ServeHTTP(catRec, catReq)
+	var cat struct {
+		Devices []struct{ Token string `json:"token"` } `json:"devices"`
+	}
+	_ = json.Unmarshal(catRec.Body.Bytes(), &cat)
+	devRec := httptest.NewRecorder()
+	router.ServeHTTP(devRec, httptest.NewRequest(http.MethodGet, "/api/tbsgagtech/v1/modules/devices/"+url.PathEscape(cat.Devices[0].Token)+"?hours=24", nil))
+	var devOut struct {
+		AvailableMetrics []string `json:"available_metrics"`
+	}
+	_ = json.Unmarshal(devRec.Body.Bytes(), &devOut)
+	if len(devOut.AvailableMetrics) < 4 {
+		t.Fatalf("expected at least 4 metrics, got %v", devOut.AvailableMetrics)
+	}
+	if devOut.AvailableMetrics[0] != "temperature" || devOut.AvailableMetrics[len(devOut.AvailableMetrics)-1] != "battery_pct" {
+		t.Fatalf("expected temperature first and battery_pct last, got %v", devOut.AvailableMetrics)
+	}
+}
+
+func TestGUT099_AllSourceFilesUnder800Lines(t *testing.T) {
+	repoRoot := filepath.Clean(filepath.Join("..", "..", "..", ".."))
+	skipDirs := map[string]bool{
+		".git": true, ".venv": true, ".gocache": true, ".gopath": true,
+		"vendor": true, "__pycache__": true, "node_modules": true,
+	}
+	checkExts := map[string]bool{
+		".go": true, ".js": true, ".css": true, ".py": true, ".html": true, ".sql": true,
+	}
+	var offenders []string
+	err := filepath.WalkDir(repoRoot, func(path string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if d.IsDir() {
+			if skipDirs[d.Name()] {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if !checkExts[strings.ToLower(filepath.Ext(d.Name()))] {
+			return nil
+		}
+		raw, rerr := os.ReadFile(path)
+		if rerr != nil {
+			return rerr
+		}
+		lines := bytes.Count(raw, []byte{'\n'})
+		if len(raw) > 0 && raw[len(raw)-1] != '\n' {
+			lines++
+		}
+		if lines > 800 {
+			rel, _ := filepath.Rel(repoRoot, path)
+			offenders = append(offenders, rel)
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatalf("walk repo root failed: %v", err)
+	}
+	if len(offenders) > 0 {
+		t.Fatalf("source files exceeding 800 lines: %v", offenders)
+	}
+
+	_, _, router := newGovWaveTestEnv(t)
+	for _, route := range []string{"/", "/js/app.js", "/js/charts.js", "/js/module-view.js", "/css/app.css", "/img/logo.png"} {
+		rec := httptest.NewRecorder()
+		router.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, route, nil))
+		if rec.Code != http.StatusOK || rec.Body.Len() == 0 {
+			t.Fatalf("GET %s expected 200 non-empty bundled asset, got code=%d len=%d", route, rec.Code, rec.Body.Len())
+		}
+	}
+	mvRec := httptest.NewRecorder()
+	router.ServeHTTP(mvRec, httptest.NewRequest(http.MethodGet, "/module-view.html", nil))
+	mvHTML := mvRec.Body.String()
+	if mvRec.Code != http.StatusOK || !strings.Contains(mvHTML, "standalone-logo-img") || !strings.Contains(mvHTML, "standalone-auth-logo") || !strings.Contains(mvHTML, "standalone-brand-sep") {
+		t.Fatalf("module-view.html missing clean brand header classes (code=%d)", mvRec.Code)
+	}
+	mvJSRec := httptest.NewRecorder()
+	router.ServeHTTP(mvJSRec, httptest.NewRequest(http.MethodGet, "/js/module-view.js", nil))
+	mvJS := mvJSRec.Body.String()
+	if strings.Contains(mvJS, "· Batt:") || strings.Contains(mvJS, "· RSSI:") {
+		t.Fatal("module-view.js must not show Batt or RSSI inside standalone header subtitle")
+	}
+}
+
+func TestGUT100_TableSortingServerAndClient(t *testing.T) {
+	_, store, router := newGovWaveTestEnv(t)
+	pid := store.GetProjects()[0].ID
+	devID := store.GetDevices(pid)[0].ID
+	t0 := time.Date(2026, 12, 22, 8, 0, 0, 0, time.UTC)
+	v1, v2, v3 := 25.0, 35.0, 29.0
+	store.BulkIngestReadings(pid, []domain.TelemetryReading{
+		{DeviceID: devID, Metric: "temperature", Value: &v1, Unit: "°C", TimestampUTC: t0},
+		{DeviceID: devID, Metric: "temperature", Value: &v2, Unit: "°C", TimestampUTC: t0.Add(1 * time.Hour)},
+		{DeviceID: devID, Metric: "temperature", Value: &v3, Unit: "°C", TimestampUTC: t0.Add(2 * time.Hour)},
+	})
+	fLat, fLon := 11.69, 106.84
+	f1, f2 := 26.0, 30.0
+	store.SaveForecast(pid, &domain.ProjectForecastBundle{
+		ProjectID: pid,
+		MetNorway: domain.WeatherForecastReport{
+			Provider: "MET Norway",
+			Status:   "CONNECTED",
+			Location: &domain.ForecastLocation{Name: "Long Tân", Latitude: &fLat, Longitude: &fLon},
+			Steps: []domain.ForecastStep{
+				{TimeUTC: t0, Temperature: &f1},
+				{TimeUTC: t0.Add(1 * time.Hour), Temperature: &f2},
+			},
+		},
+	})
+
+	catReq := httptest.NewRequest(http.MethodGet, "/api/tbsgagtech/v1/modules/catalog", nil)
+	catReq.Header.Set("X-API-Key", "gov-wave-key")
+	catRec := httptest.NewRecorder()
+	router.ServeHTTP(catRec, catReq)
+	var cat struct {
+		Devices   []struct{ Token string `json:"token"` } `json:"devices"`
+		Forecasts []struct{ Token string `json:"token"` } `json:"forecasts"`
+	}
+	_ = json.Unmarshal(catRec.Body.Bytes(), &cat)
+
+	// 1. Device module sort_by=value asc/desc
+	for _, tc := range []struct {
+		dir  string
+		want float64
+	}{{"asc", 25.0}, {"desc", 35.0}} {
+		rec := httptest.NewRecorder()
+		router.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/tbsgagtech/v1/modules/devices/"+url.PathEscape(cat.Devices[0].Token)+"?metric=temperature&sort_by=value&sort_dir="+tc.dir+"&hours=720", nil))
+		var out struct {
+			Table struct {
+				Rows []domain.TelemetryReading `json:"rows"`
+			} `json:"table"`
+		}
+		_ = json.Unmarshal(rec.Body.Bytes(), &out)
+		if len(out.Table.Rows) < 3 || out.Table.Rows[0].Value == nil || *out.Table.Rows[0].Value != tc.want {
+			t.Fatalf("device sort_by=value %s want first=%v, got %+v", tc.dir, tc.want, out.Table.Rows)
+		}
+	}
+
+	// 2. Forecast module sort_by=time asc/desc
+	fcAsc := httptest.NewRecorder()
+	router.ServeHTTP(fcAsc, httptest.NewRequest(http.MethodGet, "/api/tbsgagtech/v1/modules/forecast/"+url.PathEscape(cat.Forecasts[0].Token)+"?metric=temperature&sort_by=time&sort_dir=asc", nil))
+	var fcOut struct {
+		Table struct {
+			Rows []struct {
+				TimeUTC string `json:"time_utc"`
+			} `json:"rows"`
+		} `json:"table"`
+	}
+	_ = json.Unmarshal(fcAsc.Body.Bytes(), &fcOut)
+	if len(fcOut.Table.Rows) < 2 || fcOut.Table.Rows[0].TimeUTC > fcOut.Table.Rows[1].TimeUTC {
+		t.Fatalf("forecast sort_by=time asc failed: %+v", fcOut.Table.Rows)
+	}
+
+	// 3. Composite compare sort_by=pct desc
+	cmpReq := httptest.NewRequest(http.MethodPost, "/api/tbsgagtech/v1/modules/composite",
+		strings.NewReader(`{"title":"CMP100","device_tokens":["`+cat.Devices[0].Token+`"],"forecast_tokens":["`+cat.Forecasts[0].Token+`"]}`))
+	cmpReq.Header.Set("X-API-Key", "gov-wave-key")
+	cmpReq.Header.Set("Content-Type", "application/json")
+	cmpRec := httptest.NewRecorder()
+	router.ServeHTTP(cmpRec, cmpReq)
+	var cmpOut struct{ Token string `json:"token"` }
+	_ = json.Unmarshal(cmpRec.Body.Bytes(), &cmpOut)
+	cmpList := httptest.NewRecorder()
+	router.ServeHTTP(cmpList, httptest.NewRequest(http.MethodGet, "/api/tbsgagtech/v1/modules/composite/compare?token="+url.QueryEscape(cmpOut.Token)+"&metric=temperature&sort_by=pct&sort_dir=desc", nil))
+	var cOut struct {
+		Items []struct {
+			PctDiff float64 `json:"pct_diff"`
+		} `json:"items"`
+	}
+	_ = json.Unmarshal(cmpList.Body.Bytes(), &cOut)
+	if len(cOut.Items) < 2 || cOut.Items[0].PctDiff < cOut.Items[1].PctDiff {
+		t.Fatalf("composite compare sort_by=pct desc failed: %+v", cOut.Items)
+	}
+
+	// 4. Frontend sort helper & CSS
+	iconsRec := httptest.NewRecorder()
+	router.ServeHTTP(iconsRec, httptest.NewRequest(http.MethodGet, "/js/icons.js", nil))
+	cssRec := httptest.NewRecorder()
+	router.ServeHTTP(cssRec, httptest.NewRequest(http.MethodGet, "/css/app.css", nil))
+	if !strings.Contains(iconsRec.Body.String(), "ERPTableSort") || !strings.Contains(cssRec.Body.String(), ".sortable-th") {
+		t.Fatal("missing ERPTableSort in icons.js or .sortable-th in app.css")
+	}
+}
