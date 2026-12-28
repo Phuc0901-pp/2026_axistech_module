@@ -228,6 +228,12 @@ func (h *Handler) GetDeviceModule(w http.ResponseWriter, r *http.Request) {
 			metricSet[rd.Metric] = struct{}{}
 		}
 	}
+	if _, hasHourly := metricSet["rainfall_1h"]; hasHourly {
+		delete(metricSet, "rainfall_last_24hrs")
+		delete(metricSet, "rainfall_24h")
+		delete(metricSet, "rainfall_total")
+		delete(metricSet, "rainfall")
+	}
 	availableMetrics := make([]string, 0, len(metricSet))
 	for m := range metricSet {
 		availableMetrics = append(availableMetrics, m)

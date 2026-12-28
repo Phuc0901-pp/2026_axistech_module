@@ -209,8 +209,46 @@
         <td data-label="Email / Họ tên"><strong>${escapeHtml(u.email)}</strong><div class="kpi-sub">${escapeHtml(u.full_name || "")}</div></td>
         <td data-label="Trạng thái"><span class="badge ${badgeCls}">${escapeHtml(stLabel)}</span></td>
         <td data-label="Hạn KH / Hoạt động" class="tabular-nums">${escapeHtml(timeInfo)}</td>
+        <td data-label="Thao tác">
+          <div style="display:flex;gap:4px;flex-wrap:wrap;">
+            ${u.status !== "LOCKED"
+              ? `<button type="button" class="btn btn-ghost btn-sm" data-cu-act="lock" data-cu-id="${escapeHtml(u.id)}">Vô hiệu hóa</button>`
+              : `<button type="button" class="btn btn-ghost btn-sm" data-cu-act="unlock" data-cu-id="${escapeHtml(u.id)}">Mở lại</button>`}
+            <button type="button" class="btn btn-ghost btn-sm" data-cu-act="resend" data-cu-id="${escapeHtml(u.id)}">Gửi lại</button>
+            <button type="button" class="btn btn-ghost btn-sm" style="color:var(--danger,#ef4444);" data-cu-del="${escapeHtml(u.id)}" data-cu-email="${escapeHtml(u.email)}">Xóa</button>
+          </div>
+        </td>
       </tr>`;
-    }).join("") || `<tr><td colspan="3">Chưa có tài khoản nào đăng ký cho API Tổng hợp này</td></tr>`;
+    }).join("") || `<tr><td colspan="4">Chưa có tài khoản nào đăng ký cho API Tổng hợp này</td></tr>`;
+
+    tbody.querySelectorAll("[data-cu-act]").forEach((btn) => {
+      btn.addEventListener("click", async () => {
+        try {
+          const resp = await api(`/api/erp/v1/modules/users/${encodeURIComponent(btn.dataset.cuId)}/status`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ action: btn.dataset.cuAct }),
+          });
+          notifyToast("success", "Đã cập nhật tài khoản", resp.activation_preview_url ? `Link kích hoạt: ${resp.activation_preview_url}` : (resp.user?.status || "OK"));
+          await refreshPhase2Governance();
+        } catch (err) {
+          notifyToast("error", "Cập nhật thất bại", err.message);
+        }
+      });
+    });
+    tbody.querySelectorAll("[data-cu-del]").forEach((btn) => {
+      btn.addEventListener("click", async () => {
+        const email = btn.dataset.cuEmail || "tài khoản này";
+        if (!window.confirm(`Xóa vĩnh viễn tài khoản ${email}?`)) return;
+        try {
+          await api(`/api/erp/v1/modules/users/${encodeURIComponent(btn.dataset.cuDel)}`, { method: "DELETE" });
+          notifyToast("success", "Đã xóa tài khoản", email);
+          await refreshPhase2Governance();
+        } catch (err) {
+          notifyToast("error", "Xóa thất bại", err.message);
+        }
+      });
+    });
   }
 
   function renderErpCompositeComparison(bundle) {

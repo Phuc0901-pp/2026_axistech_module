@@ -412,7 +412,7 @@
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
             module_token: state.token,
-            email: ($("modLoginEmail")?.value || "").trim().toLowerCase(),
+            email: ($("modLoginEmail")?.value || "").trim(),
             password: $("modLoginPassword")?.value || "",
           }),
         });
@@ -444,7 +444,7 @@
           body: JSON.stringify({
             module_token: state.token,
             full_name: ($("modRegName")?.value || "").trim(),
-            email: ($("modRegEmail")?.value || "").trim().toLowerCase(),
+            email: ($("modRegEmail")?.value || "").trim(),
             password: $("modRegPassword")?.value || "",
           }),
         });
@@ -587,7 +587,7 @@
             condition: $("stThresholdCondition")?.value || "out_of_range",
             min_value: minRaw !== "" ? Number(minRaw) : null,
             max_value: maxRaw !== "" ? Number(maxRaw) : null,
-            notify_email: ($("stThresholdEmail")?.value || "").trim().toLowerCase(),
+            notify_email: ($("stThresholdEmail")?.value || "").trim(),
             cooldown_min: Number($("stThresholdCooldown")?.value || 30),
           }),
         });

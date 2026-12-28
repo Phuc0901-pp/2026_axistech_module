@@ -515,8 +515,8 @@ func TestGUT105_UppercaseEmailRegisterActivateAndLogin(t *testing.T) {
 	if err := json.Unmarshal(regRec.Body.Bytes(), &regOut); err != nil {
 		t.Fatalf("unmarshal register: %v", err)
 	}
-	if regOut.Email != "phuc.user@tanbaocorp.vn" {
-		t.Fatalf("expected normalized lowercase email, got %q", regOut.Email)
+	if regOut.Email != "Phuc.User@TanBaoCorp.VN" {
+		t.Fatalf("expected preserved typed email casing, got %q", regOut.Email)
 	}
 
 	// 2. Activate account

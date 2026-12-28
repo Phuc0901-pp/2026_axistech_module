@@ -83,7 +83,7 @@ func (h *Handler) sendActivationEmail(r *http.Request, u domain.ModuleUserAccoun
 
 func normalizeEmailInput(raw string) string {
 	s := strings.ReplaceAll(strings.ReplaceAll(raw, "\u200b", ""), "\ufeff", "")
-	return strings.ToLower(strings.TrimSpace(s))
+	return strings.TrimSpace(s)
 }
 
 // PostModuleUserRegister registers an email/password account scoped to one API Page and emails a 24h activation link.
