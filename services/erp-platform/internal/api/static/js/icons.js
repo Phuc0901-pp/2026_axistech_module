@@ -266,7 +266,7 @@ window.ERPIcons = (() => {
     precipitation_1h: { label: "Lượng mưa", tooltip: "Lượng mưa dự báo" },
     precipitation_6h: { label: "Lượng mưa (6 giờ)", tooltip: "Lượng mưa dự báo trong 6 giờ" },
     rainfall_total: { label: "Lượng mưa tích lũy", tooltip: "Tổng lượng mưa tích lũy" },
-    rainfall_last_24hrs: { label: "Lượng mưa", tooltip: "Lượng mưa trong 24 giờ gần nhất" },
+    rainfall_last_24hrs: { label: "Lượng mưa 24 giờ qua", tooltip: "Lượng mưa trong 24 giờ gần nhất" },
     cloud_cover: { label: "Độ che phủ mây", tooltip: "Tỷ lệ mây che phủ bầu trời" },
     battery: { label: "Nguồn pin", tooltip: "Điện áp / Trạng thái pin thiết bị" },
     battery_pct: { label: "Mức pin", tooltip: "Trạng thái / Dung lượng pin thiết bị" },

@@ -201,6 +201,87 @@ func (h *Handler) ListAlertHistory(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"data": items, "count": len(items)})
 }
 
+func buildForecastDashboardMeta(steps []domain.ForecastStep, currentIdx int) map[string]any {
+	nightBands := make([]map[string]string, 0)
+	dayDividers := make([]string, 0)
+	if len(steps) == 0 {
+		return map[string]any{
+			"current_step_index": 0,
+			"transition_6h_utc":  "",
+			"night_bands":        nightBands,
+			"day_dividers_utc":   dayDividers,
+		}
+	}
+
+	idx := currentIdx
+	if idx < 0 || idx >= len(steps) {
+		idx = 0
+	}
+
+	startUTC := steps[idx].TimeUTC.UTC()
+	cutoff := startUTC.Add(216 * time.Hour)
+	window := make([]domain.ForecastStep, 0, len(steps)-idx)
+	for _, st := range steps[idx:] {
+		if st.TimeUTC.UTC().After(cutoff) {
+			break
+		}
+		window = append(window, st)
+	}
+
+	transition6h := ""
+	vnLoc := time.FixedZone("UTC+7", 7*3600)
+	prevDate := ""
+	inNight := false
+	nightStartUTC := ""
+
+	for i, st := range window {
+		tUTC := st.TimeUTC.UTC()
+		if transition6h == "" && st.IntervalHours >= 6 {
+			transition6h = tUTC.Format(time.RFC3339)
+		}
+
+		curDate := tUTC.In(vnLoc).Format("2006-01-02")
+		if i > 0 && curDate != prevDate {
+			dayDividers = append(dayDividers, tUTC.Format(time.RFC3339))
+		}
+		prevDate = curDate
+
+		if st.IsNight && !inNight {
+			inNight = true
+			nightStartUTC = tUTC.Format(time.RFC3339)
+		}
+		if inNight && (!st.IsNight || i == len(window)-1) {
+			lastIdx := i
+			if !st.IsNight {
+				lastIdx = i - 1
+			}
+			lastStep := window[lastIdx]
+			endTime := lastStep.TimeUTC.UTC()
+			if lastIdx+1 < len(window) && window[lastIdx+1].TimeUTC.UTC().After(endTime) {
+				endTime = window[lastIdx+1].TimeUTC.UTC()
+			} else {
+				ih := lastStep.IntervalHours
+				if ih <= 0 {
+					ih = 1
+				}
+				endTime = endTime.Add(time.Duration(ih) * time.Hour)
+			}
+			nightBands = append(nightBands, map[string]string{
+				"start_utc": nightStartUTC,
+				"end_utc":   endTime.Format(time.RFC3339),
+			})
+			inNight = false
+		}
+	}
+
+	return map[string]any{
+		"current_step_index": idx,
+		"transition_6h_utc":  transition6h,
+		"night_bands":        nightBands,
+		"day_dividers_utc":   dayDividers,
+	}
+}
+
 func (h *Handler) GetForecast(w http.ResponseWriter, r *http.Request) {
 	pid := h.resolveProjectID(r)
 	bundle := h.store.GetForecast(pid)
@@ -211,7 +292,14 @@ func (h *Handler) GetForecast(w http.ResponseWriter, r *http.Request) {
 			JanesWeather: domain.WeatherForecastReport{Provider: "Jane's Weather", Status: "DISCONNECTED"},
 		}
 	}
-	writeJSON(w, http.StatusOK, bundle)
+	meta := buildForecastDashboardMeta(bundle.MetNorway.Steps, bundle.MetNorway.CurrentStepIndex)
+	writeJSON(w, http.StatusOK, struct {
+		*domain.ProjectForecastBundle
+		DashboardMeta map[string]any `json:"dashboard_meta"`
+	}{
+		ProjectForecastBundle: bundle,
+		DashboardMeta:         meta,
+	})
 }
 
 func (h *Handler) ListIncidents(w http.ResponseWriter, r *http.Request) {

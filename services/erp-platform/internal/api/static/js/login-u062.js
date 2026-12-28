@@ -76,7 +76,7 @@
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          email: emailInput.value.trim(),
+          email: emailInput.value.trim().toLowerCase(),
           password: pw.value,
         }),
       });

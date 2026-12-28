@@ -2,6 +2,7 @@ package repository
 
 import (
 	"sort"
+	"strings"
 	"time"
 	"github.com/tanbaocorp/axisstream-erp/internal/domain"
 )
@@ -138,10 +139,12 @@ func (s *Store) MarkThresholdTriggered(id string, at time.Time) {
 
 // Per-API-Page Module Users CRUD
 func (s *Store) UpsertModuleUser(u domain.ModuleUserAccount) {
+	u.Email = strings.ToLower(strings.TrimSpace(u.Email))
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	for i := range s.moduleUsers {
-		if s.moduleUsers[i].ID == u.ID {
+		if s.moduleUsers[i].ID == u.ID || (s.moduleUsers[i].ModuleToken == u.ModuleToken && strings.EqualFold(s.moduleUsers[i].Email, u.Email)) {
+			u.ID = s.moduleUsers[i].ID
 			s.moduleUsers[i] = u
 			_ = s.persistLocked()
 			return
@@ -166,10 +169,11 @@ func (s *Store) GetModuleUserByID(id string) (domain.ModuleUserAccount, bool) {
 }
 
 func (s *Store) GetModuleUserByModuleAndEmail(moduleToken, email string) (domain.ModuleUserAccount, bool) {
+	target := strings.ToLower(strings.TrimSpace(email))
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	for _, u := range s.moduleUsers {
-		if u.ModuleToken == moduleToken && u.Email == email {
+		if u.ModuleToken == moduleToken && strings.EqualFold(strings.TrimSpace(u.Email), target) {
 			return u, true
 		}
 	}

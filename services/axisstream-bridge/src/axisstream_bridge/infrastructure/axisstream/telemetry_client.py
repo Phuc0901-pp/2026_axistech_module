@@ -212,6 +212,12 @@ class WaterFlowTelemetryMapper(BaseTelemetryMapper):
 class WeatherTelemetryMapper(BaseTelemetryMapper):
     """Maps weather station telemetry (camelCase & snake_case + summaryData rainfall)."""
 
+    _TS_RAIN_KEYS: tuple[tuple[str, str], ...] = (
+        ("rainfall", "rainfall"),
+        ("rainfallTotal", "rainfall_total"),
+        ("rainfall_total", "rainfall_total"),
+    )
+
     _KEY_ALIASES = {
         "temperature": "temperature",
         "humidity": "humidity",
@@ -250,6 +256,95 @@ class WeatherTelemetryMapper(BaseTelemetryMapper):
         "S": 180.0, "SSW": 202.5, "SW": 225.0, "WSW": 247.5,
         "W": 270.0, "WNW": 292.5, "NW": 315.0, "NNW": 337.5,
     }
+
+    @staticmethod
+    def _safe_parse_ts(value: Any) -> datetime | None:
+        try:
+            return parse_iso_timestamp(value)
+        except (ValidationError, ValueError, TypeError):
+            return None
+
+    @staticmethod
+    def _parse_non_negative_num(value: Any) -> float | None:
+        if isinstance(value, (dict, list)):
+            return None
+        num = parse_numeric(value)
+        if num is None or num < 0:
+            return None
+        return num
+
+    @staticmethod
+    def _pick_ts_candidate(
+        candidates: list[tuple[datetime | None, float]],
+        target_ts: datetime | None,
+    ) -> float | None:
+        if not candidates:
+            return None
+        if target_ts is not None:
+            for ts, val in reversed(candidates):
+                if ts == target_ts:
+                    return val
+        timestamped = [(ts, val) for ts, val in candidates if ts is not None]
+        if timestamped:
+            return max(enumerate(timestamped), key=lambda item: (item[1][0], item[0]))[1][1]
+        return candidates[-1][1]
+
+    @classmethod
+    def _extract_timeseries_rainfall(
+        cls, ts_data: Any, target_ts: datetime | None
+    ) -> dict[str, tuple[float, str]]:
+        if not isinstance(ts_data, (dict, list)):
+            return {}
+        buckets: dict[str, list[tuple[datetime | None, float]]] = {}
+        matched_raw_key: dict[str, str] = {}
+
+        if isinstance(ts_data, dict):
+            for raw_key, canonical in cls._TS_RAIN_KEYS:
+                if buckets.get(canonical):
+                    continue
+                entries = ts_data.get(raw_key)
+                if isinstance(entries, list):
+                    for item in entries:
+                        if isinstance(item, dict):
+                            val = cls._parse_non_negative_num(item.get("value"))
+                            if val is None:
+                                continue
+                            ts = cls._safe_parse_ts(item.get("time") or item.get("timestamp"))
+                            buckets.setdefault(canonical, []).append((ts, val))
+                            matched_raw_key.setdefault(canonical, raw_key)
+                        elif not isinstance(item, (list, bool)) and item is not None:
+                            val = cls._parse_non_negative_num(item)
+                            if val is None:
+                                continue
+                            buckets.setdefault(canonical, []).append((None, val))
+                            matched_raw_key.setdefault(canonical, raw_key)
+                elif not isinstance(entries, (dict, list, bool)) and entries is not None:
+                    val = cls._parse_non_negative_num(entries)
+                    if val is not None:
+                        buckets.setdefault(canonical, []).append((None, val))
+                        matched_raw_key.setdefault(canonical, raw_key)
+        else:
+            for row in ts_data:
+                if not isinstance(row, dict):
+                    continue
+                ts = cls._safe_parse_ts(row.get("time") or row.get("timestamp"))
+                row_seen: set[str] = set()
+                for raw_key, canonical in cls._TS_RAIN_KEYS:
+                    if canonical in row_seen or raw_key not in row:
+                        continue
+                    val = cls._parse_non_negative_num(row.get(raw_key))
+                    if val is None:
+                        continue
+                    row_seen.add(canonical)
+                    buckets.setdefault(canonical, []).append((ts, val))
+                    matched_raw_key.setdefault(canonical, raw_key)
+
+        result: dict[str, tuple[float, str]] = {}
+        for canonical, candidates in buckets.items():
+            picked = cls._pick_ts_candidate(candidates, target_ts)
+            if picked is not None:
+                result[canonical] = (picked, matched_raw_key[canonical])
+        return result
 
     def map_payload(
         self, device: Device, body: dict[str, Any], *, fallback_ts: datetime | None = None
@@ -293,6 +388,31 @@ class WeatherTelemetryMapper(BaseTelemetryMapper):
                     unit = "deg"
                 if canonical_metric == "uv_index" and not unit:
                     unit = "index"
+                readings.append(
+                    TelemetryReading(
+                        device_id=device.id,
+                        external_id=device.external_id,
+                        source_code=device.source_code,
+                        metric=canonical_metric,
+                        value=num,
+                        unit=unit,
+                        timestamp_utc=sample_ts,
+                    )
+                )
+
+            for canonical_metric, (num, raw_key) in self._extract_timeseries_rainfall(
+                body.get("timeSeriesData"), sample_ts
+            ).items():
+                if canonical_metric in seen_metrics:
+                    continue
+                seen_metrics.add(canonical_metric)
+                unit = uom.get(
+                    f"timeSeriesData.{raw_key}",
+                    uom.get(
+                        f"timeSeriesData.{canonical_metric}",
+                        uom.get(f"recentData.{raw_key}", "mm"),
+                    ),
+                )
                 readings.append(
                     TelemetryReading(
                         device_id=device.id,

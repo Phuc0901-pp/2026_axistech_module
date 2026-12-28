@@ -329,3 +329,82 @@ def test_ut_071_metnorway_forecast_location_coordinates_wgs84() -> None:
     assert report.location.time_zone == "Asia/Phnom_Penh"
     assert -90.0 <= report.location.latitude <= 90.0
     assert -180.0 <= report.location.longitude <= 180.0
+
+
+def test_ut_079_weather_mapper_extracts_instant_rainfall_from_timeseries_not_24h() -> None:
+    dev = Device(id="d1", name="TanBao Weather Station (A23)", external_id="79DAAFB4", source_code="weather")
+    mapper = WeatherTelemetryMapper()
+
+    # Shape (a): dict mapping metric -> list of {time/timestamp, value}
+    payload_dict = {
+        "recentData": {
+            "time": "2026-11-26T08:00:00.000Z",
+            "temperature": "31.2",
+        },
+        "timeSeriesData": {
+            "rainfall": [
+                {"time": "2026-11-26T07:00:00.000Z", "value": "1.2"},
+                {"time": "2026-11-26T08:00:00.000Z", "value": "0.0"},
+                {"timestamp": "2026-11-26T08:30:00.000Z", "value": "-1.5"},
+                {"timestamp": "2026-11-26T09:00:00.000Z", "value": "NaN"},
+            ],
+            "rainfallTotal": [
+                {"time": "2026-11-26T07:00:00.000Z", "value": "12.0"},
+                {"time": "2026-11-26T08:00:00.000Z", "value": "12.4"},
+            ],
+        },
+        "summaryData": {"rainfall": {"rainfallLast24hrs": "0.4"}},
+        "uom": {"timeSeriesData.rainfall": "mm", "summaryData.rainfall.rainfallLast24hrs": "mm"},
+        "timeSegments": {"latestDate": "2026-11-26T08:00:00.000Z"},
+    }
+    snap_dict = mapper.map_payload(dev, payload_dict)
+    m_dict = {r.metric: r.value for r in snap_dict.readings}
+    assert m_dict["rainfall"] == pytest.approx(0.0)
+    assert m_dict["rainfall_total"] == pytest.approx(12.4)
+    assert m_dict["rainfall_last_24hrs"] == pytest.approx(0.4)
+
+    # Shape (b): list of row dicts {time/timestamp, rainfall, rainfallTotal}
+    payload_list = {
+        "recentData": {
+            "time": "2026-11-26T08:00:00.000Z",
+            "temperature": "30.0",
+        },
+        "timeSeriesData": [
+            "malformed-row",
+            {"time": "2026-11-26T07:30:00.000Z", "rainfall": "0.1", "rainfallTotal": "5.1"},
+            {"timestamp": "2026-11-26T08:00:00.000Z", "rainfall": "0.4", "rainfallTotal": "5.5"},
+            {"timestamp": "not-a-timestamp", "rainfall": "-1.5"},
+            {"timestamp": "2026-11-26T09:00:00.000Z", "rainfall": "-1.5", "rainfallTotal": "Inf"},
+        ],
+        "summaryData": {"rainfall": {"rainfallLast24hrs": "0.4"}},
+        "timeSegments": {"latestDate": "2026-11-26T08:00:00.000Z"},
+    }
+    snap_list = mapper.map_payload(dev, payload_list)
+    m_list = {r.metric: r.value for r in snap_list.readings}
+    assert m_list["rainfall"] == pytest.approx(0.4)
+    assert m_list["rainfall_total"] == pytest.approx(5.5)
+    assert m_list["rainfall_last_24hrs"] == pytest.approx(0.4)
+
+    # Malformed timeSeriesData ("bad") and negative-only rainfall must not crash or leak into rainfall
+    payload_bad = {
+        "recentData": {"time": "2026-11-26T08:00:00.000Z", "temperature": "29.0"},
+        "timeSeriesData": "bad",
+        "summaryData": {"rainfall": {"rainfallLast24hrs": "0.4"}},
+        "timeSegments": {"latestDate": "2026-11-26T08:00:00.000Z"},
+    }
+    snap_bad = mapper.map_payload(dev, payload_bad)
+    m_bad = {r.metric: r.value for r in snap_bad.readings}
+    assert "rainfall" not in m_bad
+    assert m_bad["rainfall_last_24hrs"] == pytest.approx(0.4)
+
+    payload_neg = {
+        "recentData": {"time": "2026-11-26T08:00:00.000Z", "temperature": "29.0"},
+        "timeSeriesData": {"rainfall": -1.5, "rainfallTotal": [{"time": "2026-11-26T08:00:00.000Z", "value": -2.0}]},
+        "summaryData": {"rainfall": {"rainfallLast24hrs": "0.4"}},
+        "timeSegments": {"latestDate": "2026-11-26T08:00:00.000Z"},
+    }
+    snap_neg = mapper.map_payload(dev, payload_neg)
+    m_neg = {r.metric: r.value for r in snap_neg.readings}
+    assert "rainfall" not in m_neg
+    assert "rainfall_total" not in m_neg
+    assert m_neg["rainfall_last_24hrs"] == pytest.approx(0.4)

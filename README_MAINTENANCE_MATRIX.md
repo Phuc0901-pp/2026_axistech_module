@@ -2,9 +2,9 @@
 
 Tài liệu tra cứu nhanh phục vụ bảo trì định kỳ, tách module sạch và kiểm soát chất lượng cho **AxisTech ISO Enterprise ERP Platform** (`2026_axistech_module`).
 
-- **Ngày kiểm toán gần nhất:** `2026-12-23` (sau Wave 1–4 hardening: tách file sát trần, `/metrics`, Postgres integration test, NAS backup/restore, CI)
-- **Tổng số Unit Test tự động:** **`198` tests** (**`120` Go** + **`78` Python**)
-- **Quy chuẩn kích thước source file:** **`<= 800` dòng/file** — **0 file vi phạm** (max hiện tại: `749` dòng; khóa tự động bởi `TestGUT099_AllSourceFilesUnder800Lines`)
+- **Ngày kiểm toán gần nhất:** `2026-12-28` (sau AgTech Bento, Dự báo 9 ngày + `dashboard_meta`, Rainfall `timeSeriesData` fix & Email normalization)
+- **Tổng số Unit Test tự động:** **`202` tests** (**`123` Go** + **`79` Python**)
+- **Quy chuẩn kích thước source file:** **`<= 800` dòng/file** — **0 file vi phạm** (max hiện tại: `761` dòng; khóa tự động bởi `TestGUT099_AllSourceFilesUnder800Lines`)
 
 ---
 
@@ -66,18 +66,19 @@ Get-ChildItem -Recurse -File -Include *.go,*.js,*.css,*.py,*.html,*.sql |
 | **Tài khoản theo API Page (kích hoạt 24h, đổi mật khẩu, Admin toàn quyền)** | `module_governance_handlers.go`, `phase2_governance.go`, `security/auth.go` | `module-view.html`, `module-view.js`, `app.js` | `005`, `008` | `G-UT-061`, `G-UT-087`, `G-UT-088`, `G-UT-089`, `G-UT-091` |
 | **Ngưỡng cảnh báo Email (SMTP RFC 5322/2047)** | `module_governance_handlers.go`, `phase2_governance.go` | `module-view.html`, `module-view.js`, `index.html`, `app.js` | `008` | `G-UT-086`, `G-UT-090` |
 | **Xoay vòng Token, MAC/IP Tracking & Audit bất biến** | `security/token.go`, `phase2_governance.go`, `middleware.go` | `index.html`, `app.js` | `003`, `006`, `007` | `G-UT-038`, `G-UT-039`, `G-UT-049`, `G-UT-070..074`, `G-UT-079`, `G-UT-085` |
+| **Bento Trạm Thời Tiết, Dự báo 9 ngày (`dashboard_meta`) & Micro-SVG** | `handlers.go`, `handlers_modules.go`, `telemetry_client.py` (`timeSeriesData` rainfall) | `static/js/charts/05-agtech-overlays.js`, `static/css/app/04-agtech-bento.css`, `static/js/app/03-overview-forecast.js`, `static/js/icons.js` | — | `UT-079`, `G-UT-104`, `G-UT-105`, `G-UT-106` |
 | **Observability `/metrics` (Prometheus text)** | `internal/api/metrics_handler.go`, `middleware.go`, `router.go`, `cmd/erp-server/main.go` (`IdleTimeout: 60s`) | — | — | `G-UT-103` (`metrics_handler_test.go`) |
 | **Triển khai Synology NAS, Backup/Restore & CI** | `docker-compose.synology.yml` (log cap `10m×5`), `scripts/nas_backup_postgres.sh`, `scripts/nas_restore_postgres.sh`, `.github/workflows/ci.yml` | `module-view.html`, `index.html` | `001`–`009` | `G-UT-060`, `G-UT-078`, `UT-072..076`, `TestMigrationSQLStaticValidation`, `TestPostgresMirrorIntegration` |
 
 ---
 
-## 4. Ma trận Unit Tests (`198` Tests: `120` Go + `78` Python)
+## 4. Ma trận Unit Tests (`202` Tests: `123` Go + `79` Python)
 
-### 4.1 Golang ERP (`services/erp-platform` — `120` tests)
+### 4.1 Golang ERP (`services/erp-platform` — `123` tests)
 
 | Package | Số test | Phạm vi chính |
 |---|---:|---|
-| `internal/api` | **77** | REST API, Security Headers/CSP, RFC 9457, Iframe Embed, Phase 2 Governance, Composite/Compare/Excel, Lucian UI, Charts, Mobile, Cache-busting, `<=800` lines guard, Forecast icons & 6h intervals, Prometheus `/metrics` (`G-UT-023..103`) |
+| `internal/api` | **80** | REST API, Security Headers/CSP, RFC 9457, Iframe Embed, Phase 2 Governance, Composite/Compare/Excel, Lucian UI, Charts, Mobile, Cache-busting, `<=800` lines guard, Forecast icons & 6h intervals, Prometheus `/metrics`, strict `±10m` compare, uppercase email normalization, `dashboard_meta` & AgTech Bento (`G-UT-023..106`) |
 | `internal/service` | **13** | Dashboard KPI, Incident FSM, Weather CSV 17 cột, SyncWorker, SSE, AccessTracker MAC/IP, Daily Report, Pagination (`G-UT-015..019`, `G-UT-031`, `Phase2_*`) |
 | `internal/repository` | **10** | Dedup, Concurrency, Incident Upsert, Audit Hash Chain, Atomic Encrypted Persistence, Forecast, Governance CRUD, PostgresMirror Helpers, SQL Migration Static Validation & Postgres 16 Integration (`G-UT-010..014`, `G-UT-030`, `TestStore_*`, `TestPostgresMirror_*`, `TestMigrationSQLStaticValidation`) |
 | `internal/bridgeclient` | **6** | API Key + Correlation ID, Retry 503, Circuit Breaker, SSE Subscribe, Forecast & History Fetch (`G-UT-006..009`, `G-UT-029`, `G-UT-043`) |

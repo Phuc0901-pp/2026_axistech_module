@@ -81,6 +81,11 @@ func (h *Handler) sendActivationEmail(r *http.Request, u domain.ModuleUserAccoun
 	return mode, preview
 }
 
+func normalizeEmailInput(raw string) string {
+	s := strings.ReplaceAll(strings.ReplaceAll(raw, "\u200b", ""), "\ufeff", "")
+	return strings.ToLower(strings.TrimSpace(s))
+}
+
 // PostModuleUserRegister registers an email/password account scoped to one API Page and emails a 24h activation link.
 func (h *Handler) PostModuleUserRegister(w http.ResponseWriter, r *http.Request) {
 	cid := GetCorrelationID(r.Context())
@@ -90,7 +95,7 @@ func (h *Handler) PostModuleUserRegister(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	tok := strings.TrimSpace(req.ModuleToken)
-	email := strings.ToLower(strings.TrimSpace(req.Email))
+	email := normalizeEmailInput(req.Email)
 	fullName := strings.TrimSpace(req.FullName)
 	if fullName == "" {
 		fullName = email
@@ -244,7 +249,7 @@ func (h *Handler) PostModuleAuthLogin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	tok := strings.TrimSpace(req.ModuleToken)
-	email := strings.ToLower(strings.TrimSpace(req.Email))
+	email := normalizeEmailInput(req.Email)
 	u, ok := h.store.GetModuleUserByModuleAndEmail(tok, email)
 	if !ok {
 		if h.auth != nil {

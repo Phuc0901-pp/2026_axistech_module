@@ -487,3 +487,148 @@ func TestGUT104_CompareNonFutureWindowAndRainfallOnlyBadges(t *testing.T) {
 		}
 	}
 }
+
+func TestGUT105_UppercaseEmailRegisterActivateAndLogin(t *testing.T) {
+	_, store, router := newGovWaveTestEnv(t)
+	catReq := httptest.NewRequest(http.MethodGet, "/api/tbsgagtech/v1/modules/catalog", nil)
+	catReq.Header.Set("X-API-Key", "gov-wave-key")
+	catRec := httptest.NewRecorder()
+	router.ServeHTTP(catRec, catReq)
+	var cat struct {
+		Devices []struct{ Token string `json:"token"` } `json:"devices"`
+	}
+	_ = json.Unmarshal(catRec.Body.Bytes(), &cat)
+	modTok := cat.Devices[0].Token
+	pw := "UpperMail!2026"
+
+	// 1. Register with leading uppercase & mixed-case domain + zero-width space
+	regRec := httptest.NewRecorder()
+	router.ServeHTTP(regRec, httptest.NewRequest(http.MethodPost, "/api/tbsgagtech/v1/modules/users/register",
+		strings.NewReader(`{"module_token":"`+modTok+`","full_name":"Phuc Test","email":"\u200bPhuc.User@TanBaoCorp.VN ","password":"`+pw+`"}`)))
+	if regRec.Code != http.StatusCreated {
+		t.Fatalf("register uppercase email want 201, got %d: %s", regRec.Code, regRec.Body.String())
+	}
+	var regOut struct {
+		Email                string `json:"email"`
+		ActivationPreviewURL string `json:"activation_preview_url"`
+	}
+	if err := json.Unmarshal(regRec.Body.Bytes(), &regOut); err != nil {
+		t.Fatalf("unmarshal register: %v", err)
+	}
+	if regOut.Email != "phuc.user@tanbaocorp.vn" {
+		t.Fatalf("expected normalized lowercase email, got %q", regOut.Email)
+	}
+
+	// 2. Activate account
+	actRec := httptest.NewRecorder()
+	router.ServeHTTP(actRec, httptest.NewRequest(http.MethodGet, regOut.ActivationPreviewURL, nil))
+	if actRec.Code != http.StatusOK {
+		t.Fatalf("activate want 200, got %d", actRec.Code)
+	}
+
+	// 3. Login with uppercase email succeeds
+	loginRec := httptest.NewRecorder()
+	router.ServeHTTP(loginRec, httptest.NewRequest(http.MethodPost, "/api/tbsgagtech/v1/modules/auth/login",
+		strings.NewReader(`{"module_token":"`+modTok+`","email":"PHUC.USER@TanBaoCorp.VN","password":"`+pw+`"}`)))
+	if loginRec.Code != http.StatusOK {
+		t.Fatalf("login uppercase email want 200, got %d: %s", loginRec.Code, loginRec.Body.String())
+	}
+
+	// 4. Re-register with mixed case returns 409 EMAIL_EXISTS (no duplicate)
+	dupRec := httptest.NewRecorder()
+	router.ServeHTTP(dupRec, httptest.NewRequest(http.MethodPost, "/api/tbsgagtech/v1/modules/users/register",
+		strings.NewReader(`{"module_token":"`+modTok+`","full_name":"Dup","email":"Phuc.User@TanBaoCorp.vn","password":"`+pw+`"}`)))
+	if dupRec.Code != http.StatusConflict {
+		t.Fatalf("duplicate mixed-case email want 409, got %d: %s", dupRec.Code, dupRec.Body.String())
+	}
+	if len(store.ListModuleUsers()) != 1 {
+		t.Fatalf("expected 1 module user without duplicate, got %d", len(store.ListModuleUsers()))
+	}
+}
+
+func TestGUT106_ForecastDashboardMetaAndAgTechBento(t *testing.T) {
+	_, store, router := newGovWaveTestEnv(t)
+	pid := store.GetProjects()[0].ID
+	now := time.Now().UTC().Truncate(time.Hour)
+	fTemp, fLat, fLon := 29.0, 11.69, 106.84
+	steps := []domain.ForecastStep{
+		{TimeUTC: now, IntervalHours: 1, IsNight: false, Temperature: &fTemp},
+		{TimeUTC: now.Add(1 * time.Hour), IntervalHours: 1, IsNight: true, Temperature: &fTemp},
+		{TimeUTC: now.Add(2 * time.Hour), IntervalHours: 1, IsNight: true, Temperature: &fTemp},
+		{TimeUTC: now.Add(24 * time.Hour), IntervalHours: 6, IsNight: false, Temperature: &fTemp},
+	}
+	store.SaveForecast(pid, &domain.ProjectForecastBundle{
+		ProjectID: pid,
+		MetNorway: domain.WeatherForecastReport{
+			Provider:         "MET Norway",
+			Status:           "CONNECTED",
+			CurrentStepIndex: 0,
+			Location:         &domain.ForecastLocation{Name: "Long Tân", Latitude: &fLat, Longitude: &fLon},
+			Steps:            steps,
+		},
+	})
+
+	// 1. /api/erp/v1/forecast returns additive dashboard_meta
+	fcReq := httptest.NewRequest(http.MethodGet, "/api/erp/v1/forecast?project_id="+url.QueryEscape(pid), nil)
+	fcReq.Header.Set("X-API-Key", "gov-wave-key")
+	fcRec := httptest.NewRecorder()
+	router.ServeHTTP(fcRec, fcReq)
+	if fcRec.Code != http.StatusOK {
+		t.Fatalf("GET /api/erp/v1/forecast want 200, got %d: %s", fcRec.Code, fcRec.Body.String())
+	}
+	var fcOut struct {
+		DashboardMeta struct {
+			Transition6hUTC string              `json:"transition_6h_utc"`
+			NightBands      []map[string]string `json:"night_bands"`
+			DayDividersUTC  []string            `json:"day_dividers_utc"`
+		} `json:"dashboard_meta"`
+	}
+	if err := json.Unmarshal(fcRec.Body.Bytes(), &fcOut); err != nil {
+		t.Fatalf("unmarshal forecast: %v", err)
+	}
+	if fcOut.DashboardMeta.Transition6hUTC != now.Add(24*time.Hour).Format(time.RFC3339) {
+		t.Fatalf("unexpected transition_6h_utc: %q", fcOut.DashboardMeta.Transition6hUTC)
+	}
+	if len(fcOut.DashboardMeta.NightBands) != 1 {
+		t.Fatalf("expected 1 contiguous night band, got %+v", fcOut.DashboardMeta.NightBands)
+	}
+	if len(fcOut.DashboardMeta.DayDividersUTC) < 1 {
+		t.Fatalf("expected at least 1 day divider, got %+v", fcOut.DashboardMeta.DayDividersUTC)
+	}
+
+	// 2. /api/tbsgagtech/v1/modules/forecast/{token} also returns dashboard_meta
+	catReq := httptest.NewRequest(http.MethodGet, "/api/tbsgagtech/v1/modules/catalog", nil)
+	catReq.Header.Set("X-API-Key", "gov-wave-key")
+	catRec := httptest.NewRecorder()
+	router.ServeHTTP(catRec, catReq)
+	var cat struct {
+		Forecasts []struct{ Token string `json:"token"` } `json:"forecasts"`
+	}
+	_ = json.Unmarshal(catRec.Body.Bytes(), &cat)
+	modRec := httptest.NewRecorder()
+	router.ServeHTTP(modRec, httptest.NewRequest(http.MethodGet, "/api/tbsgagtech/v1/modules/forecast/"+url.PathEscape(cat.Forecasts[0].Token), nil))
+	if modRec.Code != http.StatusOK || !strings.Contains(modRec.Body.String(), `"dashboard_meta"`) || !strings.Contains(modRec.Body.String(), `"transition_6h_utc"`) {
+		t.Fatalf("module forecast missing dashboard_meta: %d", modRec.Code)
+	}
+
+	// 3. Frontend bundles expose ERPAgTechViz, Bento CSS, and distinct rainfall_last_24hrs label
+	chartsRec := httptest.NewRecorder()
+	router.ServeHTTP(chartsRec, httptest.NewRequest(http.MethodGet, "/js/charts.js", nil))
+	for _, tok := range []string{"ERPAgTechViz", "renderWeatherBentoHtml", "renderWindCompassSVG", "renderUVArcSVG", "renderForecastNineDayHtml"} {
+		if !strings.Contains(chartsRec.Body.String(), tok) {
+			t.Fatalf("/js/charts.js missing %q", tok)
+		}
+	}
+	cssRec := httptest.NewRecorder()
+	router.ServeHTTP(cssRec, httptest.NewRequest(http.MethodGet, "/css/app.css", nil))
+	for _, tok := range []string{".bento-hero", ".bento-card", ".fc-nine-grid"} {
+		if !strings.Contains(cssRec.Body.String(), tok) {
+			t.Fatalf("/css/app.css missing %q", tok)
+		}
+	}
+	iconsRec := httptest.NewRecorder()
+	router.ServeHTTP(iconsRec, httptest.NewRequest(http.MethodGet, "/js/icons.js", nil))
+	if !strings.Contains(iconsRec.Body.String(), "Lượng mưa 24 giờ qua") {
+		t.Fatal("/js/icons.js must clearly distinguish rainfall_last_24hrs as 'Lượng mưa 24 giờ qua'")
+	}
+}

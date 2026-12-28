@@ -63,16 +63,48 @@
 
     const w = d.latest_weather || {};
     const keys = Object.keys(w);
-    $("weatherOverview").innerHTML = keys.length
-      ? keys.map((k) => {
-          const mm = window.ERPIcons.getMetricMeta(k);
-          return `<div class="metric-box" title="${mm.tooltip}"><div class="metric-name">${mm.label}</div><div class="metric-val tabular-nums">${Number(w[k]).toFixed(2)}</div></div>`;
-        }).join("")
-      : `<div class="kpi-sub">Chưa có dữ liệu thời tiết trực tiếp trong dự án này.</div>`;
+    const weatherDev = (d.devices || []).find((dev) => dev.source_code === "weather");
+    const weatherEl = $("weatherOverview");
+    if (weatherEl) {
+      if (weatherEl.dataset.bentoPagerBound !== "1") {
+        weatherEl.addEventListener("click", (ev) => {
+          const btn = ev.target.closest("button[data-bento-page]");
+          if (!btn || btn.disabled) return;
+          const nextPage = Number(btn.dataset.bentoPage);
+          if (!Number.isFinite(nextPage) || !window.ERPAgTechViz?.setWeatherBentoPage) return;
+          window.ERPAgTechViz.setWeatherBentoPage(nextPage);
+          if (state.dash) {
+            renderOverview(state.dash);
+            window.ERPIcons.refresh();
+          }
+        });
+        weatherEl.dataset.bentoPagerBound = "1";
+      }
+      if (keys.length && window.ERPAgTechViz && typeof window.ERPAgTechViz.renderWeatherBentoHtml === "function") {
+        weatherEl.className = "bento-mount";
+        weatherEl.innerHTML = window.ERPAgTechViz.renderWeatherBentoHtml(w, state.seriesHistory, weatherDev?.id || "", { stationName: weatherDev?.name || "" });
+      } else {
+        weatherEl.className = "metric-grid";
+        weatherEl.innerHTML = keys.length
+          ? keys.map((k) => {
+              const mm = window.ERPIcons.getMetricMeta(k);
+              return `<div class="metric-box" title="${mm.tooltip}"><div class="metric-name">${mm.label}</div><div class="metric-val tabular-nums">${Number(w[k]).toFixed(2)}</div></div>`;
+            }).join("")
+          : `<div class="kpi-sub">Chưa có dữ liệu thời tiết trực tiếp trong dự án này.</div>`;
+      }
+    }
 
-    $("isoGrid").innerHTML = Object.entries(d.iso_compliance || {}).map(([k, v]) => `
-      <div class="iso-row"><strong>${escapeHtml(formatComplianceLabel(k))}</strong><span class="badge badge-ok">${escapeHtml(v)}</span></div>
-    `).join("");
+    $("isoGrid").innerHTML = Object.entries(d.iso_compliance || {}).map(([k, v]) => {
+      const valStr = String(v ?? "");
+      const isWarn = /ALERT|TAMPER|FAIL/i.test(valStr);
+      return `<div class="iso-tile" title="${escapeHtml(formatComplianceLabel(k))}: ${escapeHtml(valStr)}">
+        <div class="iso-tile-head">
+          <span class="iso-dot ${isWarn ? "is-warn" : "is-ok"}" aria-hidden="true"></span>
+          <span class="iso-tile-label">${escapeHtml(formatComplianceLabel(k))}</span>
+        </div>
+        <span class="iso-tile-val${isWarn ? " is-warn" : ""}">${escapeHtml(valStr)}</span>
+      </div>`;
+    }).join("");
 
     const allOverviewDevices = sortNewestFirst(
       d.devices || [],
@@ -355,6 +387,29 @@
     $("janesBody").innerHTML = janes.status === "CONNECTED"
       ? (janes.spray_windows || []).map((w) => `<div class="stack-item"><span>${window.ERPTime.formatDateTime(w.start_utc)} &rarr; ${window.ERPTime.formatDateTime(w.end_utc)}</span>${badge(w.quality || "IDEAL")}</div>`).join("") || '<div class="kpi-sub">Connected — no spray windows returned.</div>'
       : `<div class="stack-item"><span>Jane's Weather provider is not connected on this project in AxisStream HQ.</span><span class="badge badge-warn">DISCONNECTED</span></div>`;
+
+    if (window.ERPAgTechViz && typeof window.ERPAgTechViz.renderForecastNineDayHtml === "function") {
+      let fcNineHost = $("forecastNineDayHost");
+      if (!fcNineHost && $("tab-forecast")) {
+        fcNineHost = document.createElement("div");
+        fcNineHost.id = "forecastNineDayHost";
+        fcNineHost.style.marginTop = "16px";
+        $("tab-forecast").appendChild(fcNineHost);
+      }
+      if (fcNineHost) {
+        const rangeDays = Number(state.forecastRangeDays) || 9;
+        const meta = bundle?.dashboard_meta || null;
+        fcNineHost.innerHTML = window.ERPAgTechViz.renderForecastNineDayHtml(met, meta, rangeDays);
+        window.ERPAgTechViz.mountForecastNineDayCharts(fcNineHost, met, meta, rangeDays);
+        fcNineHost.querySelectorAll("[data-fc-range]").forEach((btn) => {
+          btn.addEventListener("click", () => {
+            state.forecastRangeDays = Number(btn.dataset.fcRange) || 9;
+            renderForecast(state.forecast || bundle);
+            window.ERPIcons.refresh();
+          });
+        });
+      }
+    }
   }
 
   function renderFieldsAndAssets(fields, assets, providers) {

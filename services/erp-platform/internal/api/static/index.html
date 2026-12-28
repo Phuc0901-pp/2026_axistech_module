@@ -156,7 +156,7 @@
               <div id="productMetricPills" class="metric-pills"></div>
             </div>
             <div id="componentChartsGrid" class="component-charts-grid" style="margin-bottom:12px;"></div>
-            <div style="border-top:1px solid var(--border);padding-top:12px;margin-top:4px;">
+            <div id="pinnedPrimaryStreamWrap" style="display:none;border-top:1px solid var(--border);padding-top:12px;margin-top:4px;">
               <div style="font-size:0.8rem;color:var(--muted);margin-bottom:8px;display:flex;align-items:center;gap:6px;">
                 <i data-lucide="trending-up" style="width:14px;height:14px;color:var(--accent)"></i>
                 <span>Pinned Primary Component Stream (Single-Scale View)</span>
@@ -173,7 +173,7 @@
         </div>
 
         <div class="hero-split">
-          <div class="card">
+          <div id="overviewMapCard" class="card">
             <div class="card-header">
               <h3><i data-lucide="globe"></i><span>Farm Command Google Satellite Map</span></h3>
               <div class="map-btn-group" data-map-target="overview">
@@ -182,6 +182,7 @@
                 <button class="map-chip" data-layer="terrain">Terrain</button>
                 <button class="map-chip" data-layer="roadmap">Map</button>
                 <button class="map-chip" data-fit="1"><i data-lucide="maximize-2"></i>Fit</button>
+                <button type="button" class="map-chip" data-expand="1" aria-label="Phóng to bản đồ"><i data-lucide="expand"></i><span>Phóng to</span></button>
               </div>
             </div>
             <div id="overviewMap" class="map-canvas"></div>
@@ -194,19 +195,20 @@
           <div style="display:flex;flex-direction:column;gap:16px;">
             <div class="card">
               <div class="card-header">
-                <h3><i data-lucide="thermometer-sun"></i><span>Live Weather Station Snapshot</span></h3>
-                <span class="badge badge-info">UTC+7 (VN)</span>
-              </div>
-              <div id="weatherOverview" class="metric-grid"></div>
-            </div>
-            <div class="card">
-              <div class="card-header">
                 <h3><i data-lucide="shield-check"></i><span>Security &amp; Integrity Status</span></h3>
                 <span class="badge badge-ok">ACTIVE</span>
               </div>
-              <div id="isoGrid" class="iso-list"></div>
+              <div id="isoGrid" class="iso-compact-grid"></div>
             </div>
           </div>
+        </div>
+
+        <div class="card" style="margin-bottom:16px;">
+          <div class="card-header">
+            <h3><i data-lucide="thermometer-sun"></i><span>Live Weather Station Snapshot</span></h3>
+            <span class="badge badge-info">UTC+7 (VN)</span>
+          </div>
+          <div id="weatherOverview" class="agtech-bento-host"></div>
         </div>
 
         <div class="card">
@@ -530,7 +532,7 @@
                   <input type="text" id="erpModRegName" class="text-input" required placeholder="Nguyễn Văn A" />
                 </label>
                 <label>Email đăng ký
-                  <input type="email" id="erpModRegEmail" class="text-input" required placeholder="user@example.com" />
+                  <input type="email" id="erpModRegEmail" class="text-input" required placeholder="user@example.com" autocapitalize="none" autocorrect="off" spellcheck="false" />
                 </label>
                 <label>Mật khẩu (&ge; 8 ký tự)
                   <input type="password" id="erpModRegPassword" class="text-input" required minlength="8" placeholder="••••••••" />

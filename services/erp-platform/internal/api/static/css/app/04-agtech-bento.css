@@ -1,0 +1,166 @@
+/* AgTech Weather Station Bento & 9-Day Forecast Workspace Styles */
+:root {
+  --bento-hero-bg: linear-gradient(135deg, var(--surface) 0%, color-mix(in srgb, var(--accent) 8%, var(--surface-2)) 100%);
+  --bento-sky: #38bdf8;
+  --bento-indigo: #818cf8;
+  --bento-amber: #f59e0b;
+  --bento-teal: #2dd4bf;
+  --bento-violet: #a78bfa;
+  --bento-night-band: rgba(15, 23, 42, 0.34);
+  --bento-day-divider: rgba(203, 216, 210, 0.34);
+  --bento-marker-6h: #38bdf8;
+  --bento-spray-band: rgba(34, 197, 94, 0.14);
+}
+[data-theme="light"] {
+  --bento-hero-bg: linear-gradient(135deg, #ffffff 0%, color-mix(in srgb, var(--accent) 6%, var(--surface-2)) 100%);
+  --bento-sky: #0369a1;
+  --bento-indigo: #4338ca;
+  --bento-amber: #b45309;
+  --bento-teal: #0f766e;
+  --bento-violet: #6d28d9;
+  --bento-night-band: rgba(15, 23, 42, 0.08);
+  --bento-day-divider: rgba(15, 36, 25, 0.24);
+  --bento-marker-6h: #0284c7;
+  --bento-spray-band: rgba(21, 128, 61, 0.12);
+}
+
+.agtech-bento-host { display: block; width: 100%; min-width: 0; }
+.agtech-bento, .fc-nine-wrap { display: flex; flex-direction: column; gap: 12px; min-width: 0; width: 100%; }
+
+/* Hero Banner */
+.bento-hero {
+  background: var(--bento-hero-bg); border: 1px solid var(--border); border-radius: var(--radius-md);
+  box-shadow: var(--shadow-card); padding: 16px 18px; min-height: 112px;
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 16px;
+}
+.bento-hero-main { display: flex; flex-direction: column; gap: 8px; min-width: 0; flex: 1 1 260px; }
+.bento-hero-badges, .bento-hero-temp-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.bento-hero-temp-row { align-items: baseline; gap: 10px; }
+.bento-hero-temp { font-size: clamp(2rem, 3.6vw, 2.75rem); font-weight: 800; line-height: 1; letter-spacing: -0.03em; color: var(--text); }
+.bento-hero-side { display: flex; flex-direction: column; align-items: flex-end; gap: 8px; min-width: 0; }
+.bento-hero-range { display: flex; flex-wrap: wrap; gap: 12px; font-size: 0.82rem; color: var(--text-soft); }
+.bento-hero-range strong { color: var(--text); }
+
+/* Responsive Bento Grids */
+.bento-grid-5 { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(210px, 100%), 1fr)); gap: 12px; }
+.bento-grid-4 { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(220px, 100%), 1fr)); gap: 12px; }
+@media (max-width: 980px) {
+  .bento-hero-side { align-items: flex-start; }
+}
+
+/* Metric Bento Card */
+.bento-card {
+  background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-md);
+  box-shadow: var(--shadow-card); padding: 13px 14px; min-height: 158px; min-width: 0; overflow: hidden;
+  display: flex; flex-direction: column; justify-content: space-between; gap: 8px;
+  transition: border-color var(--dur-ui, 150ms) var(--ease-smooth), box-shadow var(--dur-ui, 150ms) var(--ease-smooth);
+}
+.bento-card:hover { border-color: var(--border-strong); box-shadow: var(--shadow-card-hover); }
+.bento-card-head { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 6px; }
+.bento-card-title { font-size: 0.78rem; font-weight: 600; color: var(--muted); min-width: 0; }
+.bento-card-value { font-size: clamp(1.25rem, 2.2vw, 1.55rem); font-weight: 700; letter-spacing: -0.02em; color: var(--text); line-height: 1.15; white-space: nowrap; }
+.bento-card-unit { font-size: 0.8rem; font-weight: 500; color: var(--muted); margin-left: 3px; }
+.bento-card-foot { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 6px; font-size: 0.75rem; color: var(--text-soft); }
+
+.bento-spark-wrap { width: 100%; height: 38px; display: flex; align-items: center; }
+.bento-spark-svg { width: 100%; height: 36px; display: block; overflow: visible; }
+.bento-compass-wrap, .bento-uv-wrap { display: flex; flex-direction: column; align-items: center; gap: 4px; }
+.bento-compass-svg { width: 112px; max-width: 100%; height: auto; display: block; }
+.bento-compass-caption { font-size: 0.72rem; color: var(--text-soft); text-align: center; line-height: 1.3; }
+.bento-uv-svg { width: 138px; max-width: 100%; height: auto; display: block; }
+
+/* Status & Delta Pills (icon + text, never color-only) */
+.bento-status-pill, .bento-delta-pill {
+  display: inline-flex; align-items: center; gap: 4px; padding: 3px 8px; border-radius: 999px;
+  font-size: 0.72rem; font-weight: 600; border: 1px solid var(--border);
+  background: var(--surface-2); color: var(--text-soft); white-space: nowrap;
+}
+.bento-status-pill svg, .bento-delta-pill svg { width: 13px; height: 13px; flex-shrink: 0; }
+.bento-status-pill.is-ok { background: var(--ok-dim); color: var(--ok); border-color: color-mix(in srgb, var(--ok) 40%, transparent); }
+.bento-status-pill.is-warn { background: var(--warn-dim); color: var(--warn); border-color: color-mix(in srgb, var(--warn) 40%, transparent); }
+.bento-status-pill.is-danger { background: var(--danger-dim); color: var(--danger); border-color: color-mix(in srgb, var(--danger) 40%, transparent); }
+.bento-status-pill.is-info { background: color-mix(in srgb, var(--bento-sky) 14%, transparent); color: var(--bento-sky); border-color: color-mix(in srgb, var(--bento-sky) 40%, transparent); }
+
+/* 9-Day Forecast Workspace */
+.fc-nine-toolbar { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 10px; }
+.fc-range-pills { display: inline-flex; flex-wrap: wrap; gap: 6px; }
+.fc-range-pill {
+  min-height: 44px; min-width: 44px; padding: 0 14px; border-radius: var(--radius-sm);
+  border: 1px solid var(--border); background: var(--surface-2); color: var(--text-soft);
+  font-size: 0.82rem; font-weight: 600; cursor: pointer;
+  transition: background var(--dur-ui, 150ms) var(--ease-smooth), color var(--dur-ui, 150ms) var(--ease-smooth), border-color var(--dur-ui, 150ms) var(--ease-smooth);
+}
+.fc-range-pill:hover { border-color: var(--border-strong); color: var(--text); }
+.fc-range-pill.active { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); }
+.fc-nine-legend { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; font-size: 0.74rem; color: var(--text-soft); }
+.fc-legend-item { display: inline-flex; align-items: center; gap: 5px; }
+.fc-legend-swatch { display: inline-block; width: 14px; height: 10px; border-radius: 2px; }
+.fc-legend-swatch.is-night { background: var(--bento-night-band); border: 1px solid var(--border-strong); }
+.fc-legend-swatch.is-midnight { width: 0; height: 12px; border-left: 2px dashed var(--bento-day-divider); border-radius: 0; }
+.fc-legend-swatch.is-6h { width: 0; height: 12px; border-left: 2px solid var(--bento-marker-6h); border-radius: 0; }
+
+.fc-nine-grid { display: grid; grid-template-columns: repeat(2, minmax(0,1fr)); gap: 12px; }
+@media (max-width: 980px) { .fc-nine-grid { grid-template-columns: minmax(0,1fr); } }
+.fc-nine-card {
+  background: var(--surface-2); border: 1px solid var(--border); border-radius: var(--radius-md);
+  padding: 12px 14px; min-width: 0; display: flex; flex-direction: column; gap: 8px;
+}
+.fc-nine-card-head { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px; font-size: 0.86rem; font-weight: 700; color: var(--text); }
+.fc-nine-canvas-wrap { position: relative; width: 100%; min-height: 210px; height: 210px; }
+.fc-nine-canvas { width: 100%; height: 210px; display: block; touch-action: pan-y; }
+.fc-nine-tooltip {
+  position: absolute; pointer-events: none; display: none; z-index: 12; min-width: 160px; max-width: 240px;
+  background: var(--surface); color: var(--text); border: 1px solid var(--border-strong); border-radius: var(--radius-sm);
+  padding: 7px 10px; font-size: 0.74rem; line-height: 1.4; box-shadow: var(--shadow-lg);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .bento-card, .fc-range-pill, .bento-page-btn { transition: none; }
+}
+
+/* Bento 3-Card Paginated Grid */
+.bento-grid-3 { display: grid; grid-template-columns: repeat(3, minmax(0,1fr)); gap: 12px; }
+@media (max-width: 720px) { .bento-grid-3 { grid-template-columns: minmax(0,1fr); } }
+.bento-pager {
+  display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 10px;
+  padding-top: 4px; font-size: 0.78rem; color: var(--text-soft);
+}
+.bento-pager-info { min-width: 0; }
+.bento-pager-btns { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.bento-page-btn {
+  min-height: 36px; min-width: 36px; padding: 0 10px; border-radius: var(--radius-sm);
+  border: 1px solid var(--border); background: var(--surface-2); color: var(--text);
+  font-size: 0.78rem; font-weight: 600; cursor: pointer;
+  transition: background var(--dur-ui, 150ms) var(--ease-smooth), border-color var(--dur-ui, 150ms) var(--ease-smooth), color var(--dur-ui, 150ms) var(--ease-smooth);
+}
+.bento-page-btn:hover:not(:disabled):not(.active) { border-color: var(--border-strong); background: var(--surface); }
+.bento-page-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.bento-page-btn.active { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); }
+.bento-page-btn:disabled { opacity: 0.45; cursor: not-allowed; }
+@media (max-width: 640px) { .bento-page-btn { min-height: 44px; min-width: 44px; } }
+
+/* Compact Security & Integrity Tiles */
+.iso-compact-grid { display: grid; grid-template-columns: repeat(2, minmax(0,1fr)); gap: 8px; }
+@media (max-width: 440px) { .iso-compact-grid { grid-template-columns: minmax(0,1fr); } }
+.iso-tile {
+  padding: 9px 10px; border-radius: var(--radius-sm); border: 1px solid var(--border);
+  background: var(--surface-2); display: flex; flex-direction: column; gap: 4px; min-width: 0;
+}
+.iso-tile-head { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.iso-dot { width: 7px; height: 7px; border-radius: 999px; flex-shrink: 0; }
+.iso-dot.is-ok { background: var(--ok); }
+.iso-dot.is-warn { background: var(--warn); }
+.iso-tile-label { font-size: 0.76rem; font-weight: 600; color: var(--text); min-width: 0; }
+.iso-tile-val { font-size: 0.72rem; color: var(--text-soft); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.iso-tile-val.is-warn { color: var(--warn); font-weight: 600; }
+
+/* Interactive Fullscreen Map */
+.map-fs-backdrop { position: fixed; inset: 0; background: rgba(5, 12, 9, 0.72); z-index: 940; backdrop-filter: blur(2px); }
+.card.is-map-fullscreen {
+  position: fixed; inset: 14px; z-index: 950; margin: 0; height: calc(100dvh - 28px);
+  display: flex; flex-direction: column; background: var(--surface); box-shadow: var(--shadow-lg);
+}
+.card.is-map-fullscreen .map-canvas { flex: 1 1 auto; height: auto !important; min-height: 0; touch-action: none; }
+@media (max-width: 640px) {
+  .card.is-map-fullscreen { inset: 0; height: 100dvh; border-radius: 0; padding: 10px; }
+}

@@ -79,6 +79,47 @@
     });
   }
 
+  let mapFsState = null;
+  function closeMapFullscreen() {
+    if (!mapFsState) return;
+    const { cardEl, engine, btnEl, backdrop, placeholder } = mapFsState;
+    mapFsState = null;
+    cardEl.classList.remove("is-map-fullscreen");
+    if (placeholder && placeholder.parentNode) {
+      placeholder.parentNode.insertBefore(cardEl, placeholder);
+      placeholder.remove();
+    }
+    backdrop.remove();
+    document.body.style.overflow = "";
+    if (btnEl) {
+      btnEl.setAttribute("aria-label", "Phóng to bản đồ");
+      btnEl.innerHTML = `<i data-lucide="expand"></i><span>Phóng to</span>`;
+    }
+    if (window.ERPIcons) window.ERPIcons.refresh();
+    if (engine) { engine.invalidateSize(); setTimeout(() => engine.invalidateSize(), 220); }
+  }
+  function toggleMapFullscreen(cardEl, engine, btnEl) {
+    if (!cardEl) return;
+    if (cardEl.classList.contains("is-map-fullscreen")) { closeMapFullscreen(); return; }
+    if (mapFsState) closeMapFullscreen();
+    const backdrop = document.createElement("div");
+    backdrop.className = "map-fs-backdrop";
+    backdrop.addEventListener("click", closeMapFullscreen);
+    const placeholder = document.createComment("map-fs-placeholder");
+    if (cardEl.parentNode) cardEl.parentNode.insertBefore(placeholder, cardEl);
+    document.body.appendChild(backdrop);
+    document.body.appendChild(cardEl);
+    cardEl.classList.add("is-map-fullscreen");
+    document.body.style.overflow = "hidden";
+    if (btnEl) {
+      btnEl.setAttribute("aria-label", "Thu nhỏ bản đồ");
+      btnEl.innerHTML = `<i data-lucide="minimize-2"></i><span>Thu nhỏ</span>`;
+    }
+    mapFsState = { cardEl, engine, btnEl, backdrop, placeholder };
+    if (window.ERPIcons) window.ERPIcons.refresh();
+    if (engine) { engine.invalidateSize(); setTimeout(() => engine.invalidateSize(), 220); }
+  }
+
   document.querySelectorAll(".map-btn-group").forEach((grp) => {
     const t = grp.dataset.mapTarget;
     const engine = t === "overview" ? overviewMap : t === "apimodule" ? apiModuleMap : fullMap;
@@ -86,6 +127,7 @@
       const btn = e.target.closest("button");
       if (!btn) return;
       if (btn.dataset.fit) { engine.fitBounds(); return; }
+      if (btn.dataset.expand) { toggleMapFullscreen(btn.closest(".card"), engine, btn); return; }
       if (btn.dataset.layer) {
         grp.querySelectorAll("button[data-layer]").forEach((b) => b.classList.remove("active"));
         btn.classList.add("active");
@@ -108,6 +150,7 @@
   document.addEventListener("keydown", (e) => {
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") { e.preventDefault(); openSearch(); }
     if (e.key === "Escape") {
+      closeMapFullscreen();
       $("searchModal").classList.remove("open");
       $("deviceDrawer").classList.remove("open");
     }

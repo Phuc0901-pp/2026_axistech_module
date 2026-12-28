@@ -396,6 +396,8 @@
       $("componentChartsGrid").innerHTML = "";
       $("detailSoilProfile").style.display = "none";
       $("detailAlertsBox").innerHTML = "";
+      const pinnedWrap = $("pinnedPrimaryStreamWrap");
+      if (pinnedWrap) pinnedWrap.style.display = "none";
       window.ERPCharts.renderRealtimeSeries($("productRealtimeCanvas"), $("productRealtimeTooltip"), { series: [] });
       return;
     }
@@ -502,12 +504,17 @@
 
     window.ERPCharts.renderComponentChartsGrid($("componentChartsGrid"), visibleSpecs);
 
-    // Pinned single-scale primary component graph (matches first visible component so Y-axis stays accurate)
-    const primarySpec = visibleSpecs[0] || allSpecs[0];
-    window.ERPCharts.renderRealtimeSeries($("productRealtimeCanvas"), $("productRealtimeTooltip"), {
-      series: primarySpec ? primarySpec.series : [],
-      emptyText: `Awaiting telemetry readings for ${dev.name} (${dev.external_id})...`,
-    });
+    // Avoid duplicate chart: show pinned single-scale fallback only when there are no split component charts
+    const pinnedWrap = $("pinnedPrimaryStreamWrap");
+    if (visibleSpecs.length > 0) {
+      if (pinnedWrap) pinnedWrap.style.display = "none";
+    } else {
+      if (pinnedWrap) pinnedWrap.style.display = "block";
+      window.ERPCharts.renderRealtimeSeries($("productRealtimeCanvas"), $("productRealtimeTooltip"), {
+        series: [],
+        emptyText: `Awaiting telemetry readings for ${dev.name} (${dev.external_id})...`,
+      });
+    }
 
     if (dev.source_code === "soilprobe") {
       $("detailSoilProfile").style.display = "block";

@@ -262,7 +262,7 @@
         condition: $("thresholdConditionSelect")?.value || "out_of_range",
         min_value: minRaw !== "" ? Number(minRaw) : null,
         max_value: maxRaw !== "" ? Number(maxRaw) : null,
-        notify_email: ($("thresholdEmailInput")?.value || "").trim(),
+        notify_email: ($("thresholdEmailInput")?.value || "").trim().toLowerCase(),
         cooldown_min: Number($("thresholdCooldownInput")?.value || 30),
       };
       try {
@@ -396,7 +396,7 @@
           body: JSON.stringify({
             module_token: tok,
             full_name: ($("erpModRegName")?.value || "").trim(),
-            email: ($("erpModRegEmail")?.value || "").trim(),
+            email: ($("erpModRegEmail")?.value || "").trim().toLowerCase(),
             password: $("erpModRegPassword")?.value || "",
           }),
         });

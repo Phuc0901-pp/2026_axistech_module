@@ -655,11 +655,12 @@ func (h *Handler) GetForecastModule(w http.ResponseWriter, r *http.Request) {
 	h.access.RecordAccess(r.Context(), r, "API_DATA", r.URL.Path, locName, activeGen, http.StatusOK)
 
 	writeJSON(w, http.StatusOK, map[string]any{
-		"namespace": "tbsgagtech",
-		"token":     token,
-		"ui_url":    "/tbsgagtech/v1/modules/forecast/" + token,
-		"embed_url": "/tbsgagtech/v1/modules/forecast/" + token + "?embed=1",
-		"current":   currentStep,
+		"namespace":      "tbsgagtech",
+		"token":          token,
+		"ui_url":         "/tbsgagtech/v1/modules/forecast/" + token,
+		"embed_url":      "/tbsgagtech/v1/modules/forecast/" + token + "?embed=1",
+		"current":        currentStep,
+		"dashboard_meta": buildForecastDashboardMeta(steps, bundle.MetNorway.CurrentStepIndex),
 		"location": map[string]any{
 			"name":      locName,
 			"latitude":  lat,
