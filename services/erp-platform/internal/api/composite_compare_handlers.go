@@ -34,7 +34,7 @@ func canonicalCompareMetric(m string) string {
 	switch strings.ToLower(strings.TrimSpace(m)) {
 	case "atmos_pressure", "msl_pressure", "pressure":
 		return "pressure"
-	case "rainfall", "precipitation_1h":
+	case "rainfall", "rainfall_1h", "precipitation_1h":
 		return "precipitation_1h"
 	case "dewpoint_avg", "dew_point":
 		return "dew_point"
@@ -44,6 +44,14 @@ func canonicalCompareMetric(m string) string {
 		return "temperature"
 	case "wind_speed_avg", "wind_speed":
 		return "wind_speed"
+	case "wind_gust", "wind_speed_max":
+		return "wind_gust"
+	case "wind_direction", "wind_dir":
+		return "wind_direction"
+	case "delta_t":
+		return "delta_t"
+	case "uv_index":
+		return "uv_index"
 	default:
 		return strings.ToLower(strings.TrimSpace(m))
 	}
@@ -63,6 +71,10 @@ func forecastStepValue(st domain.ForecastStep, metric string) (float64, string, 
 		if st.DewPoint != nil {
 			return *st.DewPoint, "°C", true
 		}
+	case "delta_t":
+		if st.DeltaT != nil {
+			return *st.DeltaT, "°C", true
+		}
 	case "humidity":
 		if st.Humidity != nil {
 			return *st.Humidity, "%", true
@@ -70,6 +82,14 @@ func forecastStepValue(st domain.ForecastStep, metric string) (float64, string, 
 	case "wind_speed":
 		if st.WindSpeed != nil {
 			return *st.WindSpeed, "km/h", true
+		}
+	case "wind_gust":
+		if st.WindGust != nil {
+			return *st.WindGust, "km/h", true
+		}
+	case "wind_direction":
+		if st.WindDirection != nil {
+			return *st.WindDirection, "°", true
 		}
 	case "pressure", "atmos_pressure", "msl_pressure":
 		if st.Pressure != nil {
@@ -79,7 +99,7 @@ func forecastStepValue(st domain.ForecastStep, metric string) (float64, string, 
 		if st.CloudCover != nil {
 			return *st.CloudCover, "%", true
 		}
-	case "precipitation_1h", "rainfall":
+	case "precipitation_1h", "rainfall", "rainfall_1h":
 		if st.Precipitation1h != nil {
 			return *st.Precipitation1h, "mm", true
 		}
@@ -150,15 +170,18 @@ func (h *Handler) buildCompositeCompareRows(ctx context.Context, token, metricFi
 
 	var pairs []domain.CompositeComparePair
 	if saved, ok := h.store.GetSavedCompositeByToken(token); ok && len(saved.ComparePairs) > 0 {
-		pairs = saved.ComparePairs
+		pairs = append([]domain.CompositeComparePair{}, saved.ComparePairs...)
 	} else if firstDevID != "" && firstFcID != "" {
 		for _, auto := range [][2]string{
 			{"temperature", "temperature"},
 			{"humidity", "humidity"},
 			{"atmos_pressure", "pressure"},
 			{"wind_speed", "wind_speed"},
+			{"wind_gust", "wind_gust"},
+			{"wind_direction", "wind_direction"},
 			{"dew_point", "dew_point"},
-			{"rainfall", "precipitation_1h"},
+			{"delta_t", "delta_t"},
+			{"rainfall_1h", "precipitation_1h"},
 			{"uv_index", "uv_index"},
 		} {
 			pairs = append(pairs, domain.CompositeComparePair{
@@ -188,7 +211,8 @@ func (h *Handler) buildCompositeCompareRows(ctx context.Context, token, metricFi
 	const maxMatchDelta = 10 * time.Minute
 	nowUTC := time.Now().UTC()
 	toPersist := make([]domain.CompositeCompareRecord, 0)
-	histCache := make(map[string][]domain.TelemetryReading)
+	// Index readings per device by canonical metric -> UTC hour bucket for O(N + steps) matching.
+	histIndex := make(map[string]map[string]map[int64][]domain.TelemetryReading)
 
 	type matchCandidate struct {
 		step   domain.ForecastStep
@@ -206,16 +230,39 @@ func (h *Handler) buildCompositeCompareRows(ctx context.Context, token, metricFi
 		if !okDev {
 			continue
 		}
-		hist, ok := histCache[p.SourceA]
+		devBuckets, ok := histIndex[p.SourceA]
 		if !ok {
-			hist = h.svc.GetTelemetryHistory(ctx, ds.projID, ds.dev.ID, hours, cid)
-			histCache[p.SourceA] = hist
+			hist := h.svc.GetTelemetryHistory(ctx, ds.projID, ds.dev.ID, hours, cid)
+			if strings.EqualFold(ds.dev.SourceCode, "weather") && len(hist) > 0 {
+				if hourly := deriveHourlyRainfallReadings(hist); len(hourly) > 0 {
+					hist = append(append([]domain.TelemetryReading{}, hist...), hourly...)
+				}
+			}
+			devBuckets = make(map[string]map[int64][]domain.TelemetryReading)
+			for i := range hist {
+				r := hist[i]
+				if r.Value == nil || r.TimestampUTC.IsZero() {
+					continue
+				}
+				ck := canonicalCompareMetric(r.Metric)
+				hrUnix := r.TimestampUTC.UTC().Truncate(time.Hour).Unix()
+				if devBuckets[ck] == nil {
+					devBuckets[ck] = make(map[int64][]domain.TelemetryReading)
+				}
+				devBuckets[ck][hrUnix] = append(devBuckets[ck][hrUnix], r)
+			}
+			histIndex[p.SourceA] = devBuckets
 		}
 		fcName := p.SourceB
 		var steps []domain.ForecastStep
 		if okFc {
 			fcName = "[DB] " + fs.name
 			steps = fs.steps
+		}
+		canonA := canonicalCompareMetric(p.MetricA)
+		hourMap := devBuckets[canonA]
+		if len(hourMap) == 0 {
+			continue
 		}
 		// Match strictly within ±10m of a reached (non-future) forecast hour (excludes XX:11–XX:49).
 		bestByDevTS := make(map[string]matchCandidate)
@@ -228,20 +275,27 @@ func (h *Handler) buildCompositeCompareRows(ctx context.Context, token, metricFi
 			if !hasVal {
 				continue
 			}
+			stHour := st.TimeUTC.UTC().Truncate(time.Hour).Unix()
 			var bestRead *domain.TelemetryReading
 			var bestDelta time.Duration
-			for i := range hist {
-				r := &hist[i]
-				if r.Value == nil || !strings.EqualFold(r.Metric, p.MetricA) {
-					continue
-				}
-				d := r.TimestampUTC.Sub(st.TimeUTC)
-				if d < 0 {
-					d = -d
-				}
-				if d <= maxMatchDelta && (bestRead == nil || d < bestDelta) {
-					bestRead = r
-					bestDelta = d
+			var bestExact bool
+			for _, hk := range [3]int64{stHour - 3600, stHour, stHour + 3600} {
+				bucket := hourMap[hk]
+				for i := range bucket {
+					r := &bucket[i]
+					d := r.TimestampUTC.Sub(st.TimeUTC)
+					if d < 0 {
+						d = -d
+					}
+					if d > maxMatchDelta {
+						continue
+					}
+					exact := strings.EqualFold(r.Metric, p.MetricA)
+					if bestRead == nil || (exact && !bestExact) || (exact == bestExact && d < bestDelta) {
+						bestRead = r
+						bestDelta = d
+						bestExact = exact
+					}
 				}
 			}
 			if bestRead == nil {

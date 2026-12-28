@@ -408,3 +408,38 @@ def test_ut_079_weather_mapper_extracts_instant_rainfall_from_timeseries_not_24h
     assert "rainfall" not in m_neg
     assert "rainfall_total" not in m_neg
     assert m_neg["rainfall_last_24hrs"] == pytest.approx(0.4)
+
+
+def test_ut_080_weather_mapper_extracts_hourly_rainfall_aliases() -> None:
+    """UT-080: Extracts hourly rainfall aliases from timeSeriesData and summaryData.rainfallLast1hr."""
+    mapper = WeatherTelemetryMapper()
+    dev = Device(
+        id="dev-w-80",
+        external_id="79DAAFB4",
+        project_id="proj-1",
+        name="TanBao Weather Station (A23)",
+        source_code="weather",
+    )
+    payload_ts = {
+        "recentData": {"time": "2026-12-24T12:00:00.000Z", "temperature": "27.5"},
+        "timeSeriesData": {
+            "hourlyRainfall": [
+                {"time": "2026-12-24T11:00:00.000Z", "value": 0.0},
+                {"time": "2026-12-24T12:00:00.000Z", "value": 0.4},
+            ]
+        },
+        "summaryData": {"rainfall": {"rainfallLast24hrs": "0.4"}},
+        "timeSegments": {"latestDate": "2026-12-24T12:00:00.000Z"},
+    }
+    m_ts = {r.metric: r.value for r in mapper.map_payload(dev, payload_ts).readings}
+    assert m_ts["rainfall"] == pytest.approx(0.4)
+    assert m_ts["rainfall_last_24hrs"] == pytest.approx(0.4)
+
+    payload_sum = {
+        "recentData": {"time": "2026-12-24T12:00:00.000Z", "temperature": "27.5"},
+        "summaryData": {"rainfall": {"rainfallLast1hr": "0.6", "rainfallLast24hrs": "1.2"}},
+        "timeSegments": {"latestDate": "2026-12-24T12:00:00.000Z"},
+    }
+    m_sum = {r.metric: r.value for r in mapper.map_payload(dev, payload_sum).readings}
+    assert m_sum["rainfall"] == pytest.approx(0.6)
+    assert m_sum["rainfall_last_24hrs"] == pytest.approx(1.2)

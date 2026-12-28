@@ -127,6 +127,7 @@ func main() {
 	bridge := bridgeclient.New(cfg.BridgeBaseURL, cfg.BridgeAPIKey)
 	svc := service.NewERPService(store, bridge, hub, log)
 	svc.ConfigureSecurityPolicy(cfg.RateLimitRPM, cfg.RequireAPIKey)
+	svc.SetHistoryCacheTTL(30 * time.Second)
 	worker := service.NewSyncWorker(svc, bridge, time.Duration(cfg.SyncIntervalSec)*time.Second, log)
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)

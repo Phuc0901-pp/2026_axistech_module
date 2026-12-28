@@ -34,6 +34,7 @@
     wind_direction: "#14b8a6",
     wind_dir_var: "#a78bfa",
     rainfall: "#38bdf8",
+    rainfall_1h: "#0ea5e9",
     solar_radiation: "#facc15",
     uv_index: "#fb923c",
     battery_pct: "#22c55e",
@@ -60,6 +61,7 @@
     compareSeededFor: "",
     compareMetricOnly: true,
     compareAlignedSeq: 0,
+    lastCompareKey: "",
     lastTableSig: "",
     itemCache: new Map(),
     refreshSeq: 0,
@@ -616,6 +618,7 @@
 
     const cmpPageSize = getTablePageSize();
     const metricParam = state.compareMetricOnly && state.metric ? state.metric : "all";
+    state.lastCompareKey = `${state.token}|${metricParam}`;
     const reqSeq = ++state.compareAlignedSeq;
     const url = `/api/tbsgagtech/v1/modules/composite/compare?token=${encodeURIComponent(state.token)}&metric=${encodeURIComponent(metricParam)}&hours=720&page=${state.comparePage}&page_size=${cmpPageSize}&sort_by=${encodeURIComponent(state.compareSortKey)}&sort_dir=${encodeURIComponent(state.compareSortDir)}`;
     let payload = null;

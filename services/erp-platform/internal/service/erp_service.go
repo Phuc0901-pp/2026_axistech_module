@@ -9,6 +9,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/tanbaocorp/axisstream-erp/internal/bridgeclient"
@@ -36,6 +37,11 @@ type BridgeClient interface {
 	SubscribeStream(ctx context.Context, onEvent func(bridgeclient.BridgeSSEEvent)) error
 }
 
+type cachedHistoryEntry struct {
+	data      []domain.TelemetryReading
+	fetchedAt time.Time
+}
+
 type ERPService struct {
 	store         *repository.Store
 	bridge        BridgeClient
@@ -44,6 +50,13 @@ type ERPService struct {
 	rateLimitRPM  int
 	requireAPIKey bool
 	postSyncHook  func(context.Context)
+	histCacheTTL  time.Duration
+	histCacheMu   sync.RWMutex
+	histCache     map[string]cachedHistoryEntry
+}
+
+func (s *ERPService) SetHistoryCacheTTL(d time.Duration) {
+	s.histCacheTTL = d
 }
 
 func (s *ERPService) SetPostSyncHook(fn func(context.Context)) {
@@ -141,6 +154,9 @@ func (s *ERPService) SyncOnce(ctx context.Context, cid string) error {
 	if s.postSyncHook != nil {
 		s.postSyncHook(ctx)
 	}
+	s.histCacheMu.Lock()
+	s.histCache = nil
+	s.histCacheMu.Unlock()
 	return nil
 }
 
@@ -281,11 +297,37 @@ func (s *ERPService) GetTelemetryHistory(ctx context.Context, projectID, deviceI
 	if hours <= 0 {
 		hours = 24
 	}
+	cacheKey := fmt.Sprintf("%s|%s|%d", projectID, deviceID, hours)
 	local := s.store.GetReadings(projectID, deviceID)
 	var bridgeHist []domain.TelemetryReading
 	if s.bridge != nil {
-		if hist, err := s.bridge.FetchTelemetryHistory(ctx, projectID, deviceID, hours, cid); err == nil {
-			bridgeHist = hist
+		if s.histCacheTTL > 0 {
+			s.histCacheMu.RLock()
+			entry, ok := s.histCache[cacheKey]
+			s.histCacheMu.RUnlock()
+			if ok && time.Since(entry.fetchedAt) < s.histCacheTTL {
+				bridgeHist = entry.data
+			} else {
+				bctx, cancel := context.WithTimeout(ctx, 3*time.Second)
+				if hist, err := s.bridge.FetchTelemetryHistory(bctx, projectID, deviceID, hours, cid); err == nil {
+					bridgeHist = hist
+					cached := make([]domain.TelemetryReading, len(hist))
+					copy(cached, hist)
+					s.histCacheMu.Lock()
+					if s.histCache == nil || len(s.histCache) >= 64 {
+						s.histCache = make(map[string]cachedHistoryEntry)
+					}
+					s.histCache[cacheKey] = cachedHistoryEntry{data: cached, fetchedAt: time.Now()}
+					s.histCacheMu.Unlock()
+				}
+				cancel()
+			}
+		} else {
+			bctx, cancel := context.WithTimeout(ctx, 3*time.Second)
+			if hist, err := s.bridge.FetchTelemetryHistory(bctx, projectID, deviceID, hours, cid); err == nil {
+				bridgeHist = hist
+			}
+			cancel()
 		}
 	}
 	if len(bridgeHist) == 0 && len(local) == 0 {

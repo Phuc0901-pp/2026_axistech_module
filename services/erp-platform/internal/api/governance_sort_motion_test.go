@@ -632,3 +632,97 @@ func TestGUT106_ForecastDashboardMetaAndAgTechBento(t *testing.T) {
 		t.Fatal("/js/icons.js must clearly distinguish rainfall_last_24hrs as 'Lượng mưa 24 giờ qua'")
 	}
 }
+
+func TestGUT107_HourlyRainfallDerivationAndAllMetricCompare(t *testing.T) {
+	// 1. deriveHourlyRainfallReadings turns flat-after-jump rainfall_last_24hrs into exact 0.40mm only at rain hour.
+	base := time.Date(2026, 12, 24, 10, 0, 0, 0, time.UTC)
+	mkR := func(minOff int, metric string, val float64) domain.TelemetryReading {
+		v := val
+		return domain.TelemetryReading{
+			DeviceID:     "dev-w1",
+			ExternalID:   "79DAAFB4",
+			SourceCode:   "weather",
+			Metric:       metric,
+			Value:        &v,
+			Unit:         "mm",
+			TimestampUTC: base.Add(time.Duration(minOff) * time.Minute),
+		}
+	}
+	legacyHist := []domain.TelemetryReading{
+		mkR(0, "rainfall_last_24hrs", 0.0),
+		mkR(60, "rainfall_last_24hrs", 0.0),
+		mkR(110, "rainfall_last_24hrs", 0.4), // rain event at 11:50 UTC
+		mkR(120, "rainfall_last_24hrs", 0.4), // flat 24h rolling sum at 12:00 UTC
+		mkR(180, "rainfall_last_24hrs", 0.4), // flat 24h rolling sum at 13:00 UTC
+		mkR(240, "rainfall_last_24hrs", 0.0), // dropped after 24h rolling window
+	}
+	hourly := deriveHourlyRainfallReadings(legacyHist)
+	byHr := make(map[string]float64, len(hourly))
+	for _, r := range hourly {
+		if r.Metric != "rainfall_1h" || r.Value == nil {
+			t.Fatalf("unexpected derived reading: %+v", r)
+		}
+		byHr[r.TimestampUTC.UTC().Format("15")] = *r.Value
+	}
+	if byHr["10"] != 0 || byHr["11"] != 0.4 || byHr["12"] != 0 || byHr["13"] != 0 || byHr["14"] != 0 {
+		t.Fatalf("expected only hour 11 = 0.40 mm, got %+v", byHr)
+	}
+
+	// 2. GetCompositeCompare matches wind_gust, wind_direction, delta_t, pressure (via atmos_pressure), and precipitation_1h (via derived rainfall_1h).
+	_, store, router := newGovWaveTestEnv(t)
+	pid := store.GetProjects()[0].ID
+	dev := store.GetDevices(pid)[0]
+	nowHr := time.Now().UTC().Truncate(time.Hour).Add(-time.Hour)
+	f := func(v float64) *float64 { return &v }
+	store.BulkIngestReadings(pid, []domain.TelemetryReading{
+		{DeviceID: dev.ID, ExternalID: dev.ExternalID, SourceCode: "weather", Metric: "wind_gust", Value: f(21.5), Unit: "km/h", TimestampUTC: nowHr},
+		{DeviceID: dev.ID, ExternalID: dev.ExternalID, SourceCode: "weather", Metric: "wind_direction", Value: f(135), Unit: "deg", TimestampUTC: nowHr},
+		{DeviceID: dev.ID, ExternalID: dev.ExternalID, SourceCode: "weather", Metric: "delta_t", Value: f(4.2), Unit: "°C", TimestampUTC: nowHr},
+		{DeviceID: dev.ID, ExternalID: dev.ExternalID, SourceCode: "weather", Metric: "atmos_pressure", Value: f(1011.2), Unit: "hPa", TimestampUTC: nowHr},
+		{DeviceID: dev.ID, ExternalID: dev.ExternalID, SourceCode: "weather", Metric: "rainfall_last_24hrs", Value: f(0.0), Unit: "mm", TimestampUTC: nowHr.Add(-time.Hour)},
+		{DeviceID: dev.ID, ExternalID: dev.ExternalID, SourceCode: "weather", Metric: "rainfall_last_24hrs", Value: f(0.4), Unit: "mm", TimestampUTC: nowHr},
+	})
+	store.SaveForecast(pid, &domain.ProjectForecastBundle{
+		ProjectID: pid,
+		MetNorway: domain.WeatherForecastReport{
+			Provider:         "MET Norway",
+			Status:           "CONNECTED",
+			CurrentStepIndex: 0,
+			Location:         &domain.ForecastLocation{Name: "Test Point", Latitude: f(11.69), Longitude: f(106.85)},
+			Steps: []domain.ForecastStep{{
+				TimeUTC:         nowHr,
+				IntervalHours:   1,
+				WindGust:        f(20.0),
+				WindDirection:   f(140.0),
+				DeltaT:          f(4.0),
+				Pressure:        f(1012.0),
+				Precipitation1h: f(0.2),
+			}},
+		},
+	})
+	catReq := httptest.NewRequest(http.MethodGet, "/api/tbsgagtech/v1/modules/catalog", nil)
+	catReq.Header.Set("X-API-Key", "gov-wave-key")
+	catRec := httptest.NewRecorder()
+	router.ServeHTTP(catRec, catReq)
+	var cat struct {
+		Devices   []struct{ Token string `json:"token"` } `json:"devices"`
+		Forecasts []struct{ Token string `json:"token"` } `json:"forecasts"`
+	}
+	_ = json.Unmarshal(catRec.Body.Bytes(), &cat)
+	cmpReq := httptest.NewRequest(http.MethodPost, "/api/tbsgagtech/v1/modules/composite",
+		strings.NewReader(`{"title":"CMP107","device_tokens":["`+cat.Devices[0].Token+`"],"forecast_tokens":["`+cat.Forecasts[0].Token+`"]}`))
+	cmpReq.Header.Set("X-API-Key", "gov-wave-key")
+	cmpReq.Header.Set("Content-Type", "application/json")
+	cmpRec := httptest.NewRecorder()
+	router.ServeHTTP(cmpRec, cmpReq)
+	var cmpOut struct{ Token string `json:"token"` }
+	_ = json.Unmarshal(cmpRec.Body.Bytes(), &cmpOut)
+
+	for _, metric := range []string{"wind_gust", "wind_direction", "delta_t", "pressure", "precipitation_1h"} {
+		rec := httptest.NewRecorder()
+		router.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/tbsgagtech/v1/modules/composite/compare?token="+url.QueryEscape(cmpOut.Token)+"&metric="+metric+"&hours=720", nil))
+		if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"total_rows":1`) {
+			t.Fatalf("expected 1 matched compare row for metric=%s, got code=%d body=%s", metric, rec.Code, rec.Body.String())
+		}
+	}
+}

@@ -263,6 +263,7 @@ window.ERPIcons = (() => {
     solar_radiation: { label: "Bức xạ mặt trời", tooltip: "Cường độ bức xạ mặt trời" },
     uv_index: { label: "Chỉ số UV", tooltip: "Chỉ số tia cực tím (UV)" },
     rainfall: { label: "Lượng mưa", tooltip: "Lượng mưa đo được" },
+    rainfall_1h: { label: "Lượng mưa theo giờ", tooltip: "Lượng mưa đo được trong từng khung 1 giờ (Hourly Rainfall)" },
     precipitation_1h: { label: "Lượng mưa", tooltip: "Lượng mưa dự báo" },
     precipitation_6h: { label: "Lượng mưa (6 giờ)", tooltip: "Lượng mưa dự báo trong 6 giờ" },
     rainfall_total: { label: "Lượng mưa tích lũy", tooltip: "Tổng lượng mưa tích lũy" },
@@ -358,6 +359,7 @@ window.ERPIcons = (() => {
   const METRIC_DISPLAY_ORDER = [
     ["temperature", "air_temperature"],
     ["humidity", "relative_humidity"],
+    ["rainfall_1h"],
     ["rainfall_last_24hrs", "rainfall_24h"],
     ["rainfall_total", "rainfall", "precipitation_1h"],
     ["wind_direction"],

@@ -202,7 +202,7 @@
       height: 290,
       title: `${dev.name || "Device"} — ${metricMeta.label}`,
       subtitle: isWindDirMetric && windSpeedPoints?.length ? "Mũi tên chỉ hướng gió thổi · Trục Y: km/h" : (metricUnit ? `Đơn vị: ${metricUnit}` : ""),
-      chartType: isWindDirMetric ? "wind_direction" : "line",
+      chartType: d.chart?.chart_type || (isWindDirMetric ? "wind_direction" : "line"),
       windSpeedPoints,
       unit: statsUnit,
       stateKey: `standalone:dev:${state.token}:${metricName}`,
@@ -581,7 +581,8 @@
           schedulePairSkeleton();
         }
       }
-      if (state.mode === "composite" && skipBundle && !isBg) {
+      const nextCmpKey = `${state.token}|${state.compareMetricOnly && state.metric ? state.metric : "all"}`;
+      if (state.mode === "composite" && skipBundle && !isBg && nextCmpKey !== state.lastCompareKey) {
         renderCompositeComparison(state.compositeBundle);
       }
 

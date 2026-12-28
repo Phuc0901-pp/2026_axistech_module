@@ -216,6 +216,11 @@ func (h *Handler) GetDeviceModule(w http.ResponseWriter, r *http.Request) {
 	if len(history) == 0 && snap != nil {
 		history = snap.Readings
 	}
+	if strings.EqualFold(dev.SourceCode, "weather") && len(history) > 0 {
+		if hourly := deriveHourlyRainfallReadings(history); len(hourly) > 0 {
+			history = append(append([]domain.TelemetryReading{}, history...), hourly...)
+		}
+	}
 
 	metricSet := make(map[string]struct{})
 	for _, rd := range history {
@@ -234,32 +239,34 @@ func (h *Handler) GetDeviceModule(w http.ResponseWriter, r *http.Request) {
 			return 0
 		case "humidity", "relative_humidity":
 			return 1
-		case "rainfall_last_24hrs", "rainfall_24h":
+		case "rainfall_1h":
 			return 2
-		case "rainfall_total", "rainfall", "precipitation_1h":
+		case "rainfall_last_24hrs", "rainfall_24h":
 			return 3
-		case "wind_direction":
+		case "rainfall_total", "rainfall", "precipitation_1h":
 			return 4
-		case "wind_gust":
+		case "wind_direction":
 			return 5
-		case "wind_speed":
+		case "wind_gust":
 			return 6
-		case "atmos_pressure", "pressure":
+		case "wind_speed":
 			return 7
-		case "msl_pressure":
+		case "atmos_pressure", "pressure":
 			return 8
-		case "dew_point":
+		case "msl_pressure":
 			return 9
-		case "solar_radiation":
+		case "dew_point":
 			return 10
-		case "uv_index":
+		case "solar_radiation":
 			return 11
-		case "delta_t":
+		case "uv_index":
 			return 12
-		case "signal_strength_dbm", "rssi":
+		case "delta_t":
 			return 13
-		case "battery_pct", "battery_level", "battery":
+		case "signal_strength_dbm", "rssi":
 			return 14
+		case "battery_pct", "battery_level", "battery":
+			return 15
 		default:
 			return 999
 		}
@@ -382,6 +389,9 @@ func (h *Handler) GetDeviceModule(w http.ResponseWriter, r *http.Request) {
 	}
 
 	chartPayload := map[string]any{"metric": selectedMetric, "unit": unit, "points": pts}
+	if selectedMetric == "rainfall_1h" || selectedMetric == "rainfall" {
+		chartPayload["chart_type"] = "bar"
+	}
 	if selectedMetric == "wind_direction" {
 		speedPts := make([]seriesPoint, 0)
 		for _, rd := range history {

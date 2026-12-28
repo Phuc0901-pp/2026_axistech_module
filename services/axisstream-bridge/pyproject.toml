@@ -21,6 +21,10 @@ asyncio_default_fixture_loop_scope = "function"
 testpaths = ["tests"]
 pythonpath = ["src"]
 addopts = "-ra --strict-markers"
+filterwarnings = [
+    "ignore:Using `httpx` with `starlette\\.testclient` is deprecated::fastapi\\.testclient",
+    "ignore:Using `httpx` with `starlette\\.testclient` is deprecated::starlette\\.testclient",
+]
 
 [tool.coverage.run]
 source = ["src/axisstream_bridge"]

@@ -213,6 +213,11 @@ class WeatherTelemetryMapper(BaseTelemetryMapper):
     """Maps weather station telemetry (camelCase & snake_case + summaryData rainfall)."""
 
     _TS_RAIN_KEYS: tuple[tuple[str, str], ...] = (
+        ("hourlyRainfall", "rainfall"),
+        ("rainfallHourly", "rainfall"),
+        ("rainfall1h", "rainfall"),
+        ("rainfall_1h", "rainfall"),
+        ("precipitation_1h", "rainfall"),
         ("rainfall", "rainfall"),
         ("rainfallTotal", "rainfall_total"),
         ("rainfall_total", "rainfall_total"),
@@ -428,6 +433,23 @@ class WeatherTelemetryMapper(BaseTelemetryMapper):
             summary = body.get("summaryData") or {}
             rain_summary = summary.get("rainfall") if isinstance(summary, dict) else None
             if isinstance(rain_summary, dict):
+                if "rainfall" not in seen_metrics:
+                    for r1_key in ("rainfallLast1hr", "rainfallLastHour", "hourlyRainfall"):
+                        r1_val = self._parse_non_negative_num(rain_summary.get(r1_key))
+                        if r1_val is not None:
+                            seen_metrics.add("rainfall")
+                            readings.append(
+                                TelemetryReading(
+                                    device_id=device.id,
+                                    external_id=device.external_id,
+                                    source_code=device.source_code,
+                                    metric="rainfall",
+                                    value=r1_val,
+                                    unit=uom.get(f"summaryData.rainfall.{r1_key}", "mm"),
+                                    timestamp_utc=sample_ts,
+                                )
+                            )
+                            break
                 r24 = parse_numeric(rain_summary.get("rainfallLast24hrs"))
                 if r24 is not None:
                     readings.append(
