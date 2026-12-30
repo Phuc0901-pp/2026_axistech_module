@@ -139,7 +139,7 @@ func (s *Store) MarkThresholdTriggered(id string, at time.Time) {
 
 // Per-API-Page Module Users CRUD
 func (s *Store) UpsertModuleUser(u domain.ModuleUserAccount) {
-	u.Email = strings.ToLower(strings.TrimSpace(u.Email))
+	u.Email = strings.TrimSpace(u.Email)
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	for i := range s.moduleUsers {

@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"fmt"
+	"io"
 	"net/http"
 	"os"
 	"os/signal"
@@ -26,7 +27,8 @@ func main() {
 		fmt.Fprintf(os.Stderr, "config error: %v\n", err)
 		os.Exit(1)
 	}
-	log := logger.NewJSONLogger(os.Stdout, cfg.LogLevel)
+	logRing := logger.NewLogRingBuffer(500)
+	log := logger.NewJSONLogger(io.MultiWriter(os.Stdout, logRing), cfg.LogLevel)
 	log.Info("Starting AxisTech ISO ERP Platform", "config", cfg.String())
 
 	store, err := repository.NewEncryptedStore(cfg.DataFilePath, cfg.EncryptionKey)
@@ -34,6 +36,7 @@ func main() {
 		log.Error("Failed to initialize repository store", "error", err.Error())
 		os.Exit(1)
 	}
+	store.EnableAsyncPersist()
 	authMgr := security.NewAuthManager(cfg.EncryptionKey)
 	tokenCodec := security.NewResourceTokenCodec(cfg.EncryptionKey)
 	accessTracker := service.NewAccessTracker()
@@ -164,6 +167,7 @@ func main() {
 	handler.SetAuthManager(authMgr)
 	handler.SetAccessTracker(accessTracker)
 	handler.SetDailyReportService(reportSvc)
+	handler.SetLogDiagnostics(logRing, cfg.BridgeBaseURL, cfg.BridgeAPIKey, cfg.SMTPHost != "" && cfg.SMTPUsername != "")
 	router := api.NewRouterWithOptions(handler, log, api.RouterSecurityOptions{
 		RateLimitRPM:  cfg.RateLimitRPM,
 		RequireAPIKey: cfg.RequireAPIKey,
@@ -189,5 +193,6 @@ func main() {
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	_ = srv.Shutdown(shutdownCtx)
+	store.Close()
 	log.Info("ERP HTTP Server stopped cleanly")
 }

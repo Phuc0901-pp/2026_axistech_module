@@ -205,8 +205,8 @@ func TestGUT086_ThresholdAlertCRUDAndEvaluation(t *testing.T) {
 }
 
 func TestGUT087_ModuleUser24hActivationLoginAndAuditManagement(t *testing.T) {
-	_, store, router := newGovWaveTestEnv(t)
-	modTok := "dev_sample_gut087"
+	h, store, router := newGovWaveTestEnv(t)
+	modTok, _ := h.tokens.EncodeDeviceToken(store.GetProjects()[0].ID, store.GetDevices(store.GetProjects()[0].ID)[0].ID)
 
 	// 1. Register -> PENDING_ACTIVATION with dry-run preview link
 	regBody := `{"module_token":"` + modTok + `","full_name":"Tester","email":"tester@tanbaocorp.vn","password":"StrongPassword!2026"}`
@@ -308,7 +308,7 @@ func TestGUT087_ModuleUser24hActivationLoginAndAuditManagement(t *testing.T) {
 
 func TestGUT088_ModuleUserPasswordEmailAndFirstLoginChange(t *testing.T) {
 	h, store, router := newGovWaveTestEnv(t)
-	modTok := "dev_sample_gut088"
+	modTok, _ := h.tokens.EncodeDeviceToken(store.GetProjects()[0].ID, store.GetDevices(store.GetProjects()[0].ID)[0].ID)
 	initPw := "InitPass!2026"
 	newPw := "UpdatedPass!2026"
 
@@ -417,8 +417,8 @@ func TestGUT088_ModuleUserPasswordEmailAndFirstLoginChange(t *testing.T) {
 }
 
 func TestGUT089_DeleteModuleUserAdmin(t *testing.T) {
-	_, _, router := newGovWaveTestEnv(t)
-	modTok := "dev_sample_gut089"
+	h, store, router := newGovWaveTestEnv(t)
+	modTok, _ := h.tokens.EncodeDeviceToken(store.GetProjects()[0].ID, store.GetDevices(store.GetProjects()[0].ID)[0].ID)
 	pw := "DeleteMe!2026"
 
 	regBody := `{"module_token":"` + modTok + `","full_name":"Delete Tester","email":"del89@tanbaocorp.vn","password":"` + pw + `"}`

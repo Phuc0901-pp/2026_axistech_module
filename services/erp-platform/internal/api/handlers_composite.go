@@ -318,7 +318,9 @@ func (h *Handler) GetCompositeModule(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	h.access.RecordAccess(r.Context(), r, "API_DATA", r.URL.Path, title, activeGen, http.StatusOK)
+	if !(r.URL.Query().Get("admin_preview") == "1" && h.hasAdminOrKeyAuth(r)) {
+		h.access.RecordAccess(r.Context(), r, "API_DATA", r.URL.Path, title, activeGen, http.StatusOK)
+	}
 
 	savedPairs := []domain.CompositeComparePair{}
 	if saved, ok := h.store.GetSavedCompositeByToken(token); ok && len(saved.ComparePairs) > 0 {

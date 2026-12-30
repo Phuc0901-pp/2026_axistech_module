@@ -21,7 +21,11 @@ from axisstream_bridge.application.sync_service import (
 from axisstream_bridge.domain.models import ProjectForecastBundle, WeatherForecastReport
 from axisstream_bridge.core.config import BridgeSettings
 from axisstream_bridge.core.exceptions import AxisStreamError
-from axisstream_bridge.core.logging import configure_logging, get_or_create_correlation_id
+from axisstream_bridge.core.logging import (
+    configure_logging,
+    get_or_create_correlation_id,
+    get_recent_logs,
+)
 from axisstream_bridge.domain.normalizers import validate_safe_path_segment
 from axisstream_bridge.infrastructure.http.circuit_breaker import CircuitBreaker, CircuitState
 from axisstream_bridge.infrastructure.storage.postgres_store import PostgresStateStore
@@ -309,6 +313,16 @@ def create_app(
     @api_v1.get("/metrics", tags=["Observability"])
     async def api_v1_metrics() -> dict[str, Any]:
         return await metrics()
+
+    @api_v1.get("/logs", tags=["Observability"])
+    async def api_v1_logs(limit: int = Query(default=150, ge=1, le=300)) -> dict[str, Any]:
+        items = get_recent_logs(limit=limit)
+        return {
+            "service": "python-bridge",
+            "mode": cfg.mode,
+            "count": len(items),
+            "items": items,
+        }
 
     @api_v1.get("/security/posture", tags=["Security"])
     async def security_posture() -> dict[str, Any]:

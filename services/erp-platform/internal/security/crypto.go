@@ -122,13 +122,33 @@ func ComputeAuditHash(prevHash string, entry domain.AuditEntry) string {
 }
 
 // VerifyAuditChain validates that every entry's prev_hash and entry_hash form an unbroken chain.
+func isHex64(s string) bool {
+	if len(s) != 64 {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if !((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f')) {
+			return false
+		}
+	}
+	return true
+}
+
 func VerifyAuditChain(entries []domain.AuditEntry) bool {
 	expectedPrev := "GENESIS"
+	started := false
 	for _, entry := range entries {
 		if entry.PrevHash == "" && entry.EntryHash == "" {
 			continue
 		}
-		if entry.PrevHash != expectedPrev {
+		if !started {
+			if entry.PrevHash != "GENESIS" && !isHex64(entry.PrevHash) {
+				return false
+			}
+			expectedPrev = entry.PrevHash
+			started = true
+		} else if entry.PrevHash != expectedPrev {
 			return false
 		}
 		if ComputeAuditHash(expectedPrev, entry) != entry.EntryHash {

@@ -25,6 +25,7 @@ type ctxKey string
 const (
 	correlationIDKey ctxKey = "correlation_id"
 	sessionClaimsKey ctxKey = "session_claims"
+	apiKeyValidKey   ctxKey = "api_key_valid"
 )
 
 // RouterSecurityOptions configures rate limiting, optional write API key protection, and iframe embedding allowlist.
@@ -34,6 +35,7 @@ type RouterSecurityOptions struct {
 	APIKey                string
 	SessionVerifier       func(*http.Request) bool
 	SessionClaimsResolver func(*http.Request) (*security.SessionClaims, bool)
+	ModuleSessionVerifier func(*http.Request) bool
 	EmbedAllowedOrigins   string
 	metrics               *metricsRegistry
 }
@@ -95,6 +97,12 @@ func GetSessionClaims(ctx context.Context) *security.SessionClaims {
 		return v
 	}
 	return nil
+}
+
+// IsAPIKeyValid reports whether the request passed constant-time X-API-Key verification in middleware.
+func IsAPIKeyValid(ctx context.Context) bool {
+	v, ok := ctx.Value(apiKeyValidKey).(bool)
+	return ok && v
 }
 
 func generateID() string {
@@ -408,6 +416,9 @@ func SecurityAndCorrelationMiddleware(log *slog.Logger, next http.Handler, opts 
 			provided := strings.TrimSpace(r.Header.Get("X-API-Key"))
 			expected := strings.TrimSpace(cfg.APIKey)
 			apiKeyValid := expected != "" && len(provided) == len(expected) && subtle.ConstantTimeCompare([]byte(provided), []byte(expected)) == 1
+			if apiKeyValid {
+				r = r.WithContext(context.WithValue(r.Context(), apiKeyValidKey, true))
+			}
 
 			var claims *security.SessionClaims
 			sessionValid := false
@@ -458,10 +469,8 @@ func SecurityAndCorrelationMiddleware(log *slog.Logger, next http.Handler, opts 
 			isProtectedPost := (r.Method == http.MethodPost || r.Method == http.MethodDelete) && !isAuthEndpoint
 
 			hasModSessionCookie := false
-			if isModScopedWrite {
-				if _, err := r.Cookie(security.ModuleSessionCookieName); err == nil {
-					hasModSessionCookie = true
-				}
+			if isModScopedWrite && cfg.ModuleSessionVerifier != nil {
+				hasModSessionCookie = cfg.ModuleSessionVerifier(r)
 			}
 
 			if cfg.RequireAPIKey && (isERPMutation || isERPRead || isCatalogRead || isProtectedPost) {

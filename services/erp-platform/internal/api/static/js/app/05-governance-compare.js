@@ -368,7 +368,7 @@
 
   async function loadCompositeDetailBundle(token) {
     if (!token) return;
-    const bundle = await api(`/api/tbsgagtech/v1/modules/composite/${encodeURIComponent(token)}`);
+    const bundle = await api(`/api/tbsgagtech/v1/modules/composite/${encodeURIComponent(token)}?admin_preview=1`);
     state.compositeActiveBundle = bundle;
     if ($("compositeDetailWorkspace")) $("compositeDetailWorkspace").style.display = "";
     if ($("erpCompositeActiveTitle")) $("erpCompositeActiveTitle").textContent = bundle.title || "API Tổng hợp";

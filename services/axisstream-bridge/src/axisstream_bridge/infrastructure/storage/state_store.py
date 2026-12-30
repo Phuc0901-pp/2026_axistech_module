@@ -338,3 +338,34 @@ class SqliteStateStore:
             }
             for r in rows
         ]
+
+    def prune_old_records(
+        self,
+        *,
+        dedup_days: int = 30,
+        outbox_days: int = 7,
+        history_days: int = 90,
+    ) -> dict[str, int]:
+        """Delete expired dedup keys, delivered outbox rows, and stale telemetry history."""
+        now = datetime.now(timezone.utc)
+        dedup_cutoff = (now - timedelta(days=max(1, dedup_days))).isoformat()
+        outbox_cutoff = (now - timedelta(days=max(1, outbox_days))).isoformat()
+        hist_cutoff = (now - timedelta(days=max(1, history_days))).isoformat()
+        with self._lock, self._conn:
+            c_dedup = self._conn.execute(
+                "DELETE FROM dedup_keys WHERE created_at < ?",
+                (dedup_cutoff,),
+            )
+            c_outbox = self._conn.execute(
+                "DELETE FROM outbox_events WHERE status = 'DELIVERED' AND updated_at < ?",
+                (outbox_cutoff,),
+            )
+            c_hist = self._conn.execute(
+                "DELETE FROM telemetry_history WHERE timestamp_utc < ?",
+                (hist_cutoff,),
+            )
+        return {
+            "dedup_deleted": c_dedup.rowcount if c_dedup.rowcount >= 0 else 0,
+            "outbox_deleted": c_outbox.rowcount if c_outbox.rowcount >= 0 else 0,
+            "history_deleted": c_hist.rowcount if c_hist.rowcount >= 0 else 0,
+        }

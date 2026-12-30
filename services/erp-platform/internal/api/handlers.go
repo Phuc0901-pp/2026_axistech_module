@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 	"github.com/tanbaocorp/axisstream-erp/internal/domain"
+	"github.com/tanbaocorp/axisstream-erp/internal/logger"
 	"github.com/tanbaocorp/axisstream-erp/internal/realtime"
 	"github.com/tanbaocorp/axisstream-erp/internal/repository"
 	"github.com/tanbaocorp/axisstream-erp/internal/security"
@@ -18,14 +19,19 @@ import (
 )
 
 type Handler struct {
-	svc     *service.ERPService
-	store   *repository.Store
-	hub     *realtime.Hub
-	log     *slog.Logger
-	tokens  *security.ResourceTokenCodec
-	auth    *security.AuthManager
-	access  *service.AccessTracker
-	reports *service.DailyReportService
+	svc            *service.ERPService
+	store          *repository.Store
+	hub            *realtime.Hub
+	log            *slog.Logger
+	tokens         *security.ResourceTokenCodec
+	auth           *security.AuthManager
+	access         *service.AccessTracker
+	reports        *service.DailyReportService
+	logBuf         *logger.LogRingBuffer
+	metrics        *metricsRegistry
+	bridgeBaseURL  string
+	bridgeAPIKey   string
+	smtpConfigured bool
 }
 
 func NewHandler(svc *service.ERPService, store *repository.Store, hub *realtime.Hub, log *slog.Logger) *Handler {
@@ -44,6 +50,7 @@ func NewHandler(svc *service.ERPService, store *repository.Store, hub *realtime.
 		auth:    security.NewAuthManager(""),
 		access:  access,
 		reports: reports,
+		logBuf:  logger.NewLogRingBuffer(200),
 	}
 	if svc != nil {
 		svc.SetPostSyncHook(func(ctx context.Context) {
@@ -51,6 +58,15 @@ func NewHandler(svc *service.ERPService, store *repository.Store, hub *realtime.
 		})
 	}
 	return h
+}
+
+func (h *Handler) SetLogDiagnostics(buf *logger.LogRingBuffer, bridgeURL, bridgeKey string, smtpConfigured bool) {
+	if buf != nil {
+		h.logBuf = buf
+	}
+	h.bridgeBaseURL = strings.TrimRight(strings.TrimSpace(bridgeURL), "/")
+	h.bridgeAPIKey = strings.TrimSpace(bridgeKey)
+	h.smtpConfigured = smtpConfigured
 }
 
 func (h *Handler) SetTokenCodec(codec *security.ResourceTokenCodec) {
@@ -411,6 +427,7 @@ func (h *Handler) StreamEvents(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "text/event-stream")
 	w.Header().Set("Cache-Control", "no-cache")
 	w.Header().Set("Connection", "keep-alive")
+	w.Header().Set("X-Accel-Buffering", "no")
 
 	ch, unsub := h.hub.Subscribe()
 	defer unsub()

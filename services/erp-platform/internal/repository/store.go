@@ -57,10 +57,16 @@ type Store struct {
 	incidents      map[string]domain.Incident
 	auditLog        []domain.AuditEntry
 	syncStatus      domain.SyncStatus
-	savedComposites []domain.SavedCompositeModule
+	savedComposites         []domain.SavedCompositeModule
 	alertThresholds         []domain.ModuleAlertThreshold
 	moduleUsers             []domain.ModuleUserAccount
 	compositeCompareHistory []domain.CompositeCompareRecord
+	persistMu               sync.Mutex
+	persistCh               chan struct{}
+	stopCh                  chan struct{}
+	doneCh                  chan struct{}
+	persistStarted          bool
+	closeOnce               sync.Once
 }
 
 func NewStore(filePath string) (*Store, error) {
@@ -198,16 +204,18 @@ func (s *Store) AttachPostgres(ctx context.Context, mirror *PostgresMirror) erro
 		return nil
 	}
 	s.mu.Lock()
-	defer s.mu.Unlock()
 	s.pgMirror = mirror
 	if len(s.projects) == 0 && len(s.auditLog) == 0 {
 		loaded, err := mirror.LoadSnapshot(ctx)
 		if err == nil && (len(loaded.Projects) > 0 || len(loaded.AuditLog) > 0) {
 			s.applySnapshotLocked(loaded)
+			s.mu.Unlock()
 			return nil
 		}
 	}
-	return mirror.SyncSnapshot(ctx, s.snapshotLocked())
+	snap := s.cloneSnapshotLocked()
+	s.mu.Unlock()
+	return mirror.SyncSnapshot(ctx, snap)
 }
 
 func (s *Store) snapshotLocked() persistedSnapshot {
@@ -235,7 +243,17 @@ func (s *Store) snapshotLocked() persistedSnapshot {
 }
 
 func (s *Store) persistLocked() error {
-	snap := s.snapshotLocked()
+	if s.persistStarted && s.persistCh != nil {
+		select {
+		case s.persistCh <- struct{}{}:
+		default:
+		}
+		return nil
+	}
+	if s.pgMirror == nil && s.filePath == "" {
+		return nil
+	}
+	snap := s.cloneSnapshotLocked()
 	if s.pgMirror != nil {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		_ = s.pgMirror.SyncSnapshot(ctx, snap)
@@ -314,10 +332,14 @@ func (s *Store) SaveProjectData(
 			}
 		}
 	}
-	// Keep bounded reading history per project (max 60000 latest so imported CSV archives survive sync ticks)
+	// Keep bounded reading history per project (max 60000 latest) and prune evicted dedup keys.
 	const maxReadingsPerProject = 60000
 	if len(s.readings[projectID]) > maxReadingsPerProject {
-		s.readings[projectID] = s.readings[projectID][len(s.readings[projectID])-maxReadingsPerProject:]
+		excess := len(s.readings[projectID]) - maxReadingsPerProject
+		for _, old := range s.readings[projectID][:excess] {
+			delete(s.dedup, dedupKey(old))
+		}
+		s.readings[projectID] = s.readings[projectID][excess:]
 	}
 
 	now := time.Now().UTC()
@@ -375,7 +397,11 @@ func (s *Store) BulkIngestReadings(projectID string, readings []domain.Telemetry
 	})
 	const maxReadingsPerProject = 60000
 	if len(existing) > maxReadingsPerProject {
-		existing = existing[len(existing)-maxReadingsPerProject:]
+		excess := len(existing) - maxReadingsPerProject
+		for _, old := range existing[:excess] {
+			delete(s.dedup, dedupKey(old))
+		}
+		existing = existing[excess:]
 	}
 	s.readings[projectID] = existing
 	if added > 0 {
@@ -603,6 +629,19 @@ func (s *Store) EncryptionEnabled() bool {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	return s.cipher != nil
+}
+
+// PostgresStatus checks whether a PostgreSQL mirror is attached and measures ping latency.
+func (s *Store) PostgresStatus(ctx context.Context) (attached bool, healthy bool, latencyMs int64) {
+	s.mu.RLock()
+	mirror := s.pgMirror
+	s.mu.RUnlock()
+	if mirror == nil {
+		return false, false, 0
+	}
+	start := time.Now()
+	ok := mirror.Healthy(ctx)
+	return true, ok, time.Since(start).Milliseconds()
 }
 
 func (s *Store) ListAudit(limit int) []domain.AuditEntry {

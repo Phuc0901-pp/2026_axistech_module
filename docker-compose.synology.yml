@@ -12,7 +12,7 @@ services:
     networks:
       - agtech_internal
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U \"$${POSTGRES_USER:-agtech_admin}\" -d \"$${POSTGRES_DB:-TbsgAgtech_db}\""]
+      test: ["CMD-SHELL", "pg_isready -U \"$${POSTGRES_USER:-agtech_admin}\" -d \"$${POSTGRES_DB:-tbsgagtech_db}\""]
       interval: 10s
       timeout: 5s
       retries: 5

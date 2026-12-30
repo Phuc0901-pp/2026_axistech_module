@@ -480,7 +480,7 @@ body.embed-mode .main-area { padding: 12px; }
   .metric-val {
     font-size: clamp(0.9rem, 3.8vw, 1.02rem);
   }
-  #quickSearchBtn span:not(.sr-only), #syncBtn span, #themeBtn span {
+  #quickSearchBtn span:not(.sr-only), #syncBtn span, #themeBtn:not(.u447-b) span {
     display: none;
   }
   #quickSearchBtn, #syncBtn, #themeBtn {

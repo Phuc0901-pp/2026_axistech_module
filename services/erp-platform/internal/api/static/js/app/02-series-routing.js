@@ -85,10 +85,7 @@
   function syncBrowserUrl(tabName, opts = {}) {
     const isEmbed = new URLSearchParams(window.location.search).get("embed") === "1";
     document.body.classList.toggle("embed-mode", isEmbed);
-    let path = TAB_ROUTES[tabName] || "/tbsgagtech/v1/overview";
-    if (tabName === "api-module") {
-      path = resolveCurrentModuleShare().pageUrl || "/tbsgagtech/v1/modules";
-    }
+    const path = TAB_ROUTES[tabName] || "/tbsgagtech/v1/overview";
     const nextUrl = path + (isEmbed ? "?embed=1" : "");
     if ((window.location.pathname + window.location.search) !== nextUrl) {
       if (opts.replace) window.history.replaceState({ tab: tabName }, "", nextUrl);

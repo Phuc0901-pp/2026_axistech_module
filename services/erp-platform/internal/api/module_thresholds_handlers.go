@@ -13,7 +13,18 @@ import (
 )
 
 func (h *Handler) ListModuleThresholds(w http.ResponseWriter, r *http.Request) {
+	cid := GetCorrelationID(r.Context())
 	tok := strings.TrimSpace(r.URL.Query().Get("module_token"))
+	if !h.hasAdminOrKeyAuth(r) {
+		if tok == "" {
+			WriteProblemJSON(w, http.StatusUnauthorized, "UNAUTHORIZED", "Admin session or valid X-API-Key required to list all thresholds", cid)
+			return
+		}
+		if _, ok := h.resolveActiveModuleSession(r, tok); !ok {
+			WriteProblemJSON(w, http.StatusUnauthorized, "UNAUTHORIZED", "Authentication required to list module thresholds", cid)
+			return
+		}
+	}
 	var items []domain.ModuleAlertThreshold
 	if h.tokens != nil && strings.HasPrefix(tok, security.CompositeTokenPrefix) {
 		if comp, err := h.tokens.DecodeCompositeToken(tok); err == nil {
@@ -57,7 +68,7 @@ func (h *Handler) CreateModuleThreshold(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	tok := strings.TrimSpace(req.ModuleToken)
-	if !h.hasAdminOrKeyAuth(r) && strings.TrimSpace(r.Header.Get("X-API-Key")) == "" {
+	if !h.hasAdminOrKeyAuth(r) {
 		if _, ok := h.resolveActiveModuleSession(r, tok); !ok {
 			WriteProblemJSON(w, http.StatusUnauthorized, "UNAUTHORIZED", "Authentication required to manage thresholds", cid)
 			return
@@ -131,7 +142,7 @@ func (h *Handler) CreateModuleThreshold(w http.ResponseWriter, r *http.Request) 
 func (h *Handler) DeleteModuleThreshold(w http.ResponseWriter, r *http.Request) {
 	cid := GetCorrelationID(r.Context())
 	id := strings.Trim(strings.TrimPrefix(r.URL.Path, "/api/tbsgagtech/v1/modules/thresholds/"), "/")
-	if !h.hasAdminOrKeyAuth(r) && strings.TrimSpace(r.Header.Get("X-API-Key")) == "" {
+	if !h.hasAdminOrKeyAuth(r) {
 		var ownerTok string
 		for _, item := range h.store.ListAlertThresholds("") {
 			if item.ID == id {
@@ -213,7 +224,22 @@ func (h *Handler) EvaluateAlertThresholds(_ context.Context) int {
 			html.EscapeString(minStr), html.EscapeString(maxStr),
 			now.Add(7*time.Hour).Format("02/01/2006 15:04"),
 		)
-		mode, _ := h.reports.SendTransactionalEmail(rule.NotifyEmail, subject, body)
+		if h.reports == nil {
+			continue
+		}
+		mode, sendErr := h.reports.SendTransactionalEmail(rule.NotifyEmail, subject, body)
+		if sendErr != nil {
+			h.store.AppendAudit(domain.AuditEntry{
+				ID:           "aud-" + generateID()[:12],
+				TimestampUTC: now,
+				Actor:        "system:threshold-evaluator",
+				Action:       "THRESHOLD_ALERT_FAILED",
+				ResourceType: "alert_threshold",
+				ResourceID:   rule.ID,
+				Details:      fmt.Sprintf("%s · %s=%.2f%s (%s) -> %s err=%s", rule.ModuleLabel, rule.Metric, val, unit, rule.Condition, rule.NotifyEmail, sendErr.Error()),
+			})
+			continue
+		}
 		h.store.MarkThresholdTriggered(rule.ID, now)
 		h.store.AppendAudit(domain.AuditEntry{
 			ID:           "aud-" + generateID()[:12],

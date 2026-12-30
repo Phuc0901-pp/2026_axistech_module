@@ -54,6 +54,9 @@ func (h *Handler) resolveAdminSession(r *http.Request) (*security.SessionClaims,
 }
 
 func (h *Handler) hasAdminOrKeyAuth(r *http.Request) bool {
+	if IsAPIKeyValid(r.Context()) {
+		return true
+	}
 	_, ok := h.resolveAdminSession(r)
 	return ok
 }
@@ -204,7 +207,7 @@ func (h *Handler) SaveCompositeComparePairs(w http.ResponseWriter, r *http.Reque
 		WriteProblemJSON(w, http.StatusBadRequest, "INVALID_COMPOSITE_TOKEN", err.Error(), cid)
 		return
 	}
-	if !h.hasAdminOrKeyAuth(r) && strings.TrimSpace(r.Header.Get("X-API-Key")) == "" {
+	if !h.hasAdminOrKeyAuth(r) {
 		if _, ok := h.resolveActiveModuleSession(r, tok); !ok {
 			WriteProblemJSON(w, http.StatusUnauthorized, "UNAUTHORIZED", "Authentication required to save comparison pairs", cid)
 			return

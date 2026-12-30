@@ -416,7 +416,9 @@ func (h *Handler) GetDeviceModule(w http.ResponseWriter, r *http.Request) {
 		devMeta = &mCopy
 	}
 
-	h.access.RecordAccess(r.Context(), r, "API_DATA", r.URL.Path, dev.Name, activeGen, http.StatusOK)
+	if !(r.URL.Query().Get("admin_preview") == "1" && h.hasAdminOrKeyAuth(r)) {
+		h.access.RecordAccess(r.Context(), r, "API_DATA", r.URL.Path, dev.Name, activeGen, http.StatusOK)
+	}
 
 	writeJSON(w, http.StatusOK, map[string]any{
 		"namespace":         "tbsgagtech",
@@ -668,7 +670,9 @@ func (h *Handler) GetForecastModule(w http.ResponseWriter, r *http.Request) {
 		currentStep = &cCopy
 	}
 
-	h.access.RecordAccess(r.Context(), r, "API_DATA", r.URL.Path, locName, activeGen, http.StatusOK)
+	if !(r.URL.Query().Get("admin_preview") == "1" && h.hasAdminOrKeyAuth(r)) {
+		h.access.RecordAccess(r.Context(), r, "API_DATA", r.URL.Path, locName, activeGen, http.StatusOK)
+	}
 
 	writeJSON(w, http.StatusOK, map[string]any{
 		"namespace":      "tbsgagtech",

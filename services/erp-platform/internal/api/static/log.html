@@ -1,0 +1,131 @@
+<!DOCTYPE html>
+<html lang="vi" data-theme="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>AxisTech Ops Console · /log — Chẩn đoán &amp; Log Backend</title>
+  <link rel="stylesheet" href="/css/tokens.css" />
+  <link rel="stylesheet" href="/css/copy-u008.css" />
+  <link rel="stylesheet" href="/css/kpi-u098.css" />
+  <link rel="stylesheet" href="/css/tabs-u039.css" />
+  <link rel="stylesheet" href="/css/theme-u447.css" />
+  <link rel="stylesheet" href="/css/toasts-u070.css" />
+  <link rel="stylesheet" href="/css/log-u238-u166.css" />
+</head>
+<body>
+  <main class="ops-shell">
+    <header class="ops-topbar">
+      <div class="ops-brand-group">
+        <a href="/tbsgagtech/v1/overview" class="ops-back" aria-label="Quay lại ERP Dashboard">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 18-6-6 6-6"/></svg>
+          <span>ERP</span>
+        </a>
+        <div class="ops-title-wrap">
+          <h1 class="ops-title">AxisTech Ops Console <code>/log</code></h1>
+          <div class="ops-sub">Trạng thái ổn định dịch vụ &amp; luồng log backend đã che mật khẩu (Admin only)</div>
+        </div>
+        <span id="opsOverallPill" class="ops-overall-pill" role="status" aria-live="polite">CHECKING</span>
+      </div>
+
+      <div class="ops-actions">
+        <button type="button" id="opsAutoBtn" class="ops-btn" aria-pressed="true" title="Bật/tắt tự động làm mới mỗi 3 giây">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>
+          <span>Tự làm mới 3s</span>
+        </button>
+        <button type="button" id="opsRefreshBtn" class="ops-btn" aria-label="Làm mới ngay">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><path d="M21 3v6h-6"/></svg>
+          <span>Làm mới</span>
+        </button>
+        <button type="button" id="opsDownloadBtn" class="ops-btn" aria-label="Tải log JSONL">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+          <span>Tải .jsonl</span>
+        </button>
+        <button type="button" id="opsCopyDiagBtn" class="ux u008-btn u008-btn--sm" data-copied-label="Đã sao chép" aria-label="Sao chép tóm tắt chẩn đoán"></button>
+        <div class="ops-theme-mount">
+          <button type="button" id="opsThemeToggleBtn" aria-label="Đổi giao diện sáng/tối"></button>
+        </div>
+      </div>
+    </header>
+
+    <div id="opsErrorBanner" class="ops-error-banner" hidden role="alert"></div>
+
+    <section class="ops-kpi-grid" id="opsKpiGrid" aria-label="Chỉ số sức khỏe hệ thống">
+      <div class="ops-kpi-card">
+        <div class="ops-kpi-label">Go ERP Uptime &amp; RAM</div>
+        <div class="ops-kpi-value"><span id="kpiErpMem">0</span><small style="font-size:0.78rem;color:var(--muted);font-weight:600;">MB</small></div>
+        <div class="ops-kpi-sub" id="kpiErpSub">Đang kiểm tra…</div>
+      </div>
+      <div class="ops-kpi-card">
+        <div class="ops-kpi-label">Bridge Sync &amp; Circuit</div>
+        <div class="ops-kpi-value"><span id="kpiBridgeSync">0</span><small style="font-size:0.78rem;color:var(--muted);font-weight:600;">sync</small></div>
+        <div class="ops-kpi-sub" id="kpiBridgeSub">Đang kiểm tra…</div>
+      </div>
+      <div class="ops-kpi-card">
+        <div class="ops-kpi-label">PostgreSQL 16 Ping</div>
+        <div class="ops-kpi-value"><span id="kpiPgLatency">0</span><small style="font-size:0.78rem;color:var(--muted);font-weight:600;">ms</small></div>
+        <div class="ops-kpi-sub" id="kpiPgSub">Đang kiểm tra…</div>
+      </div>
+      <div class="ops-kpi-card">
+        <div class="ops-kpi-label">HTTP 5xx / 429 &amp; Audit</div>
+        <div class="ops-kpi-value"><span id="kpiErrCount">0</span><small style="font-size:0.78rem;color:var(--muted);font-weight:600;">lỗi</small></div>
+        <div class="ops-kpi-sub" id="kpiErrSub">Đang kiểm tra…</div>
+      </div>
+    </section>
+
+    <section class="ops-main-grid">
+      <!-- Lucian UX/UI Prompt #238: Status page with uptime bars -->
+      <div class="ux u238" id="opsStatusU238" aria-label="Bảng trạng thái các dịch vụ">
+        <div class="u238-hd" id="u238Header">
+          <span class="u238-pu" aria-hidden="true"></span>
+          <div>
+            <b id="u238Headline">Đang kiểm tra hệ thống…</b>
+            <small id="u238Sub">Chưa có mẫu kiểm tra</small>
+          </div>
+          <span id="u238Badge">30 mẫu</span>
+        </div>
+        <div class="u238-ls" id="u238List"></div>
+      </div>
+
+      <!-- Unified Log Console with Lucian #039 tabs + #166 streaming log filter -->
+      <div class="ops-log-card">
+        <div class="ops-log-toolbar">
+          <div class="ops-svc-tabs" id="opsServiceTabs" role="tablist" aria-label="Lọc theo dịch vụ">
+            <button type="button" class="active" role="tab" data-service="all" aria-selected="true">Tất cả</button>
+            <button type="button" role="tab" data-service="go-erp" aria-selected="false">Go ERP</button>
+            <button type="button" role="tab" data-service="python-bridge" aria-selected="false">Python Bridge</button>
+          </div>
+          <input type="search" id="opsLogSearch" class="ops-search" placeholder="Tìm message, endpoint hoặc correlation_id…" aria-label="Tìm kiếm log" autocomplete="off" />
+        </div>
+
+        <!-- Lucian UX/UI Prompt #166: Log error filter -->
+        <div class="ux u166" id="opsTerminalU166">
+          <div class="inline">
+            <small id="u166StreamLabel">unified-backend.log</small>
+            <div class="u166-controls">
+              <button type="button" id="u166WarnBtn" aria-pressed="false">Warn+</button>
+              <button type="button" id="u166ErrBtn" class="filter" aria-pressed="false">Chỉ lỗi (ERROR)</button>
+            </div>
+          </div>
+          <div class="terminal" id="u166Terminal" role="log" aria-label="Luồng log backend đã che mật khẩu"></div>
+          <div class="status" id="u166Status" aria-live="polite">Đang tải log…</div>
+        </div>
+
+        <div class="ops-detail-drawer" id="opsDetailDrawer" hidden>
+          <div class="ops-detail-head">
+            <span id="opsDetailTitle">Chi tiết dòng log</span>
+            <button type="button" id="opsFilterCidBtn" class="ops-btn" style="min-height:30px;padding:0 9px;font-size:0.72rem;" hidden>Lọc theo Correlation ID</button>
+          </div>
+          <pre class="ops-detail-pre" id="opsDetailPre"></pre>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <script defer src="/js/toasts-u070.js"></script>
+  <script defer src="/js/copy-u008.js"></script>
+  <script defer src="/js/kpi-u098.js"></script>
+  <script defer src="/js/tabs-u039.js"></script>
+  <script defer src="/js/theme-u447.js"></script>
+  <script defer src="/js/log-console.js"></script>
+</body>
+</html>

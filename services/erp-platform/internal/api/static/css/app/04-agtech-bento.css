@@ -157,10 +157,11 @@
 /* Interactive Fullscreen Map */
 .map-fs-backdrop { position: fixed; inset: 0; background: rgba(5, 12, 9, 0.72); z-index: 940; backdrop-filter: blur(2px); }
 .card.is-map-fullscreen {
-  position: fixed; inset: 14px; z-index: 950; margin: 0; height: calc(100dvh - 28px);
+  position: fixed; inset: 14px; z-index: 950; margin: 0;
+  width: auto; max-width: calc(100vw - 28px); height: calc(100dvh - 28px);
   display: flex; flex-direction: column; background: var(--surface); box-shadow: var(--shadow-lg);
 }
 .card.is-map-fullscreen .map-canvas { flex: 1 1 auto; height: auto !important; min-height: 0; touch-action: none; }
 @media (max-width: 640px) {
-  .card.is-map-fullscreen { inset: 0; height: 100dvh; border-radius: 0; padding: 10px; }
+  .card.is-map-fullscreen { inset: 0; max-width: 100vw; height: 100dvh; border-radius: 0; padding: 10px; }
 }

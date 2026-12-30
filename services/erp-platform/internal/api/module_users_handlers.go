@@ -104,6 +104,21 @@ func (h *Handler) PostModuleUserRegister(w http.ResponseWriter, r *http.Request)
 		WriteProblemJSON(w, http.StatusBadRequest, "MISSING_MODULE_TOKEN", "module_token is required", cid)
 		return
 	}
+	if h.tokens != nil {
+		var tokErr error
+		switch inferModuleKindFromToken(tok) {
+		case "composite":
+			_, tokErr = h.tokens.DecodeCompositeToken(tok)
+		case "forecast":
+			_, _, _, tokErr = h.tokens.DecodeForecastToken(tok)
+		default:
+			_, _, tokErr = h.tokens.DecodeDeviceToken(tok)
+		}
+		if tokErr != nil {
+			WriteProblemJSON(w, http.StatusBadRequest, "INVALID_MODULE_TOKEN", "module_token is invalid or expired", cid)
+			return
+		}
+	}
 	if !strings.Contains(email, "@") || !strings.Contains(email, ".") {
 		WriteProblemJSON(w, http.StatusBadRequest, "INVALID_EMAIL", "Please provide a valid email address", cid)
 		return
@@ -113,9 +128,15 @@ func (h *Handler) PostModuleUserRegister(w http.ResponseWriter, r *http.Request)
 		return
 	}
 
-	if existing, ok := h.store.GetModuleUserByModuleAndEmail(tok, email); ok && existing.Status == "ACTIVE" {
-		WriteProblemJSON(w, http.StatusConflict, "EMAIL_EXISTS", "Email is already registered and active for this API Page", cid)
-		return
+	if existing, ok := h.store.GetModuleUserByModuleAndEmail(tok, email); ok {
+		switch existing.Status {
+		case "ACTIVE":
+			WriteProblemJSON(w, http.StatusConflict, "EMAIL_EXISTS", "Email is already registered and active for this API Page", cid)
+			return
+		case "LOCKED":
+			WriteProblemJSON(w, http.StatusForbidden, "ACCOUNT_LOCKED", "Tài khoản đã bị quản trị viên vô hiệu hóa", cid)
+			return
+		}
 	}
 
 	rawAct, err := randomHexToken(32)

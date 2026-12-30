@@ -8,6 +8,7 @@ import (
 	"io/fs"
 	"log/slog"
 	"net/http"
+	"net/url"
 	"regexp"
 	"sort"
 	"strings"
@@ -199,14 +200,28 @@ func NewRouterWithOptions(h *Handler, log *slog.Logger, opts RouterSecurityOptio
 			return ok
 		}
 	}
+	if opts.ModuleSessionVerifier == nil && h != nil && h.auth != nil {
+		opts.ModuleSessionVerifier = func(r *http.Request) bool {
+			cookie, err := r.Cookie(security.ModuleSessionCookieName)
+			if err != nil {
+				return false
+			}
+			_, ok := h.auth.VerifyModuleSession(cookie.Value)
+			return ok
+		}
+	}
 
 	metrics := newMetricsRegistry()
 	opts.metrics = metrics
+	if h != nil {
+		h.metrics = metrics
+	}
 	mux := http.NewServeMux()
 
 	mux.HandleFunc("GET /health/live", h.HealthLive)
 	mux.HandleFunc("GET /health/ready", h.HealthReady)
 	mux.HandleFunc("GET /metrics", h.metricsHandler(metrics, opts.APIKey, opts.SessionClaimsResolver))
+	mux.HandleFunc("GET /api/erp/v1/logs", h.GetSystemLogs(opts.APIKey))
 	mux.HandleFunc("GET /api/erp/v1/version", func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Cache-Control", "no-store, no-cache, must-revalidate")
 		w.Header().Set("Pragma", "no-cache")
@@ -294,6 +309,28 @@ func NewRouterWithOptions(h *Handler, log *slog.Logger, opts RouterSecurityOptio
 	mux.HandleFunc("GET /tbsgagtech/v1/modules/forecast/", trackAndServeModuleView)
 	mux.HandleFunc("GET /tbsgagtech/v1/modules/composite/", trackAndServeModuleView)
 
+	// Admin-only Ops Console & Unified Backend Log Viewer (/log, /tbsgagtech/v1/log)
+	serveLogView := serveVersionedHTML("static/log.html")
+	guardAdminLogPage := func(w http.ResponseWriter, r *http.Request) {
+		var claims *security.SessionClaims
+		if opts.SessionClaimsResolver != nil {
+			if c, ok := opts.SessionClaimsResolver(r); ok {
+				claims = c
+			}
+		} else if h != nil {
+			if c, ok := h.resolveAdminSession(r); ok {
+				claims = c
+			}
+		}
+		if claims == nil || !strings.EqualFold(strings.TrimSpace(claims.Role), "ADMIN") {
+			http.Redirect(w, r, "/login?next="+url.QueryEscape(r.URL.RequestURI()), http.StatusFound)
+			return
+		}
+		serveLogView(w, r)
+	}
+	mux.HandleFunc("GET /log", guardAdminLogPage)
+	mux.HandleFunc("GET /tbsgagtech/v1/log", guardAdminLogPage)
+
 	// Deep-link ISO SPA routes (/tbsgagtech/v1/* admin ERP workspace)
 	serveIndexView := serveVersionedHTML("static/index.html")
 	mux.HandleFunc("GET /tbsgagtech/", serveIndexView)
@@ -305,6 +342,9 @@ func NewRouterWithOptions(h *Handler, log *slog.Logger, opts RouterSecurityOptio
 			switch r.URL.Path {
 			case "/", "/index.html":
 				serveIndexView(w, r)
+				return
+			case "/log.html":
+				guardAdminLogPage(w, r)
 				return
 			case "/module-view.html":
 				serveModuleView(w, r)

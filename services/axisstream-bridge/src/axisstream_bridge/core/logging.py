@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+from collections import deque
 from contextvars import ContextVar
 from datetime import datetime, timezone
 import json
 import logging
 import re
+import threading
 from typing import Any
 import uuid
 
@@ -116,6 +118,56 @@ class JsonFormatter(logging.Formatter):
         return json.dumps(payload, ensure_ascii=False, default=str)
 
 
+class RingBufferLogHandler(logging.Handler):
+    """Thread-safe bounded ring buffer capturing redacted structured JSON log entries."""
+
+    def __init__(self, maxlen: int = 300) -> None:
+        super().__init__()
+        self._buf: deque[dict[str, Any]] = deque(maxlen=max(10, maxlen))
+        self._lock = threading.Lock()
+        self.setFormatter(JsonFormatter())
+
+    def emit(self, record: logging.LogRecord) -> None:
+        try:
+            raw = self.format(record)
+            parsed = json.loads(raw)
+            entry: dict[str, Any] = {
+                "timestamp_utc": str(parsed.get("timestamp", "")),
+                "service": "python-bridge",
+                "level": str(parsed.get("level", record.levelname)),
+                "message": str(parsed.get("message", "")),
+                "correlation_id": str(parsed.get("correlation_id", "")),
+            }
+            fields: dict[str, Any] = {}
+            if parsed.get("logger"):
+                fields["logger"] = parsed["logger"]
+            if isinstance(parsed.get("extra"), dict):
+                fields.update(parsed["extra"])
+            if parsed.get("exception"):
+                fields["exception"] = parsed["exception"]
+            if fields:
+                entry["fields"] = fields
+            with self._lock:
+                self._buf.append(entry)
+        except Exception:
+            pass
+
+    def entries(self, limit: int = 200) -> list[dict[str, Any]]:
+        with self._lock:
+            items = list(self._buf)
+        if limit > 0 and len(items) > limit:
+            return items[-limit:]
+        return items
+
+
+_RING_HANDLER = RingBufferLogHandler(maxlen=300)
+
+
+def get_recent_logs(limit: int = 200) -> list[dict[str, Any]]:
+    """Return up to `limit` most recent redacted log entries from the in-memory ring buffer."""
+    return _RING_HANDLER.entries(max(1, min(limit, 300)))
+
+
 def configure_logging(level: str = "INFO") -> logging.Logger:
     """Configure root axisstream_bridge logger with ISO-27001 JsonFormatter."""
     logger = logging.getLogger("axisstream_bridge")
@@ -127,5 +179,8 @@ def configure_logging(level: str = "INFO") -> logging.Logger:
     else:
         for handler in logger.handlers:
             handler.setFormatter(JsonFormatter())
+    if _RING_HANDLER not in logger.handlers:
+        _RING_HANDLER.setFormatter(JsonFormatter())
+        logger.addHandler(_RING_HANDLER)
     logger.propagate = False
     return logger

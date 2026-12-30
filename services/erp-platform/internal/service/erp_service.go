@@ -131,16 +131,18 @@ func (s *ERPService) SyncOnce(ctx context.Context, cid string) error {
 	}
 	s.store.SetSyncStatus(st)
 
-	s.store.AppendAudit(domain.AuditEntry{
-		ID:            fmt.Sprintf("aud-%d", now.UnixNano()),
-		TimestampUTC:  now,
-		Actor:         "system:sync-worker",
-		Action:        "SYNC_CYCLE_COMPLETED",
-		ResourceType:  "axisstream_bridge",
-		ResourceID:    "all_projects",
-		CorrelationID: cid,
-		Details:       fmt.Sprintf("projects=%d new_readings=%d", len(projects), totalNew),
-	})
+	if totalNew > 0 || st.SyncCount <= 1 || s.store.AuditCount() == 0 {
+		s.store.AppendAudit(domain.AuditEntry{
+			ID:            fmt.Sprintf("aud-%d", now.UnixNano()),
+			TimestampUTC:  now,
+			Actor:         "system:sync-worker",
+			Action:        "SYNC_CYCLE_COMPLETED",
+			ResourceType:  "axisstream_bridge",
+			ResourceID:    "all_projects",
+			CorrelationID: cid,
+			Details:       fmt.Sprintf("projects=%d new_readings=%d", len(projects), totalNew),
+		})
+	}
 
 	s.hub.Broadcast(realtime.Event{
 		Type:         "sync_update",

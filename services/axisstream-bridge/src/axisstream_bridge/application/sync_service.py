@@ -91,6 +91,7 @@ class IncrementalSyncOrchestrator:
         self._sync_count = 0
         self._last_sync_utc: datetime | None = None
         self._last_error: str = ""
+        self._sync_lock = asyncio.Lock()
 
     @property
     def sync_count(self) -> int:
@@ -105,17 +106,23 @@ class IncrementalSyncOrchestrator:
         return self._last_error
 
     async def sync_all(self) -> dict[str, Any]:
-        """Run one full read-only incremental sync cycle.
+        """Run one full read-only incremental sync cycle (serialized by asyncio.Lock).
 
         Rollback-safe: watermark cursor only advances after outbox/dedup persistence succeeds.
         """
-        try:
-            res = await self._run_sync_cycle()
-            self._last_error = ""
-            return res
-        except Exception as exc:
-            self._last_error = str(exc)
-            raise
+        async with self._sync_lock:
+            try:
+                res = await self._run_sync_cycle()
+                self._last_error = ""
+                if self._sync_count % 100 == 0 and hasattr(self._store, "prune_old_records"):
+                    try:
+                        self._store.prune_old_records()
+                    except Exception as pexc:
+                        logger.warning("SQLite periodic prune failed", extra={"error": str(pexc)})
+                return res
+            except Exception as exc:
+                self._last_error = str(exc)
+                raise
 
     async def _run_sync_cycle(self) -> dict[str, Any]:
         if isinstance(self._provider, DemoAxisStreamProvider):

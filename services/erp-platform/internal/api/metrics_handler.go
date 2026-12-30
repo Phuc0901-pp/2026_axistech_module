@@ -57,6 +57,29 @@ func (m *metricsRegistry) incRateLimitRejected() {
 	m.rateLimitRejected.Add(1)
 }
 
+func (m *metricsRegistry) snapshotSummary() (uptimeSec float64, totalReqs, err4xx, err5xx, rateLimited uint64, avgLatencyMs float64) {
+	if m == nil {
+		return 0, 0, 0, 0, 0, 0
+	}
+	uptimeSec = time.Since(m.startedAt).Seconds()
+	m.mu.Lock()
+	for k, v := range m.requestsByStatus {
+		totalReqs += v
+		if k.status >= 400 && k.status < 500 {
+			err4xx += v
+		} else if k.status >= 500 {
+			err5xx += v
+		}
+	}
+	m.mu.Unlock()
+	rateLimited = m.rateLimitRejected.Load()
+	cnt := m.durationCount.Load()
+	if cnt > 0 {
+		avgLatencyMs = (float64(m.durationSumMicros.Load()) / 1000.0) / float64(cnt)
+	}
+	return uptimeSec, totalReqs, err4xx, err5xx, rateLimited, avgLatencyMs
+}
+
 func (m *metricsRegistry) formatPrometheus(sseClients int) string {
 	m.mu.Lock()
 	keys := make([]httpMetricKey, 0, len(m.requestsByStatus))
